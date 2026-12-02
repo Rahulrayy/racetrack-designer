@@ -1,0 +1,31 @@
+# Private project plan (keep local only)
+Racetrack_CoDesigner_Project_Plan.md
+
+# Saved trails and exported tracks
+data/*
+
+# Third-party simulator checkout
+third_party/laptime-simulation/
+
+# Speed Dreams, installed here to try exported tracks
+speed-dreams*/
+
+# LibreCorsa desktop app, installed here to drive exported tracks
+LibreCorsa/
+
+# Python
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store

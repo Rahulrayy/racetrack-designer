@@ -1,0 +1,164 @@
+"""steering .. the steps small MAP-Elites map and its options and the window with starts Explore paging export"""
+import os
+import time
+from multiprocessing import Pool
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+from matplotlib.backend_bases import MouseEvent
+from coconut import steer, steer_window, validity, tracks
+
+
+def fake_feel(zones=2, g=1.8, near=0.03, straights=2, pins=1, q=30):
+    return {"braking_zones": zones, "peak_g": g, "near_peak_g": near, "straights": straights, "hairpins": pins,
+            "quality": q}
+
+
+def button(fig, text):
+    # press a window button by its label like Export track or by how it starts like more G
+    b = next(b for b in fig._keep if b.label.get_text() == text or b.label.get_text().startswith(text + " ("))
+    b._observers.process("clicked", None)
+
+
+def click(fig, x, y):
+    # a mouse press at x y in pixels
+    fig.canvas.callbacks.process("button_press_event", MouseEvent("button_press_event", fig.canvas, x, y, button=1))
+
+
+def explore(fig):
+    # press Explore and run it to the end ... Agg has no timer loop so the poll runs by hand
+    next(b for b in fig._keep if b.label.get_text().startswith("Explore"))._observers.process("clicked", None)
+    s = fig._steer
+    while not s["explore"]["done"]:
+        s["explore"]["timer"].callbacks[0][0]()
+        time.sleep(0.1)
+
+
+def test_every_start_is_a_valid_track():
+    names = steer.starts()
+    assert names[0] == "Circle" and "Monza" in names and len(names) >= 20
+    for name in names:
+        assert validity.check(tracks.centreline(steer.start_genome(name)))[0], name
+
+
+def test_options_prefer_the_same_track_with_more_of_what_was_asked():
+    f0 = fake_feel()
+    st = steer.begin(np.zeros((10, 2)), f0)
+    near = fake_feel(g=1.9)                 # more G with nothing else changed
+    far = fake_feel(g=2.1, pins=3, zones=5)  # more G too but a different track
+    back = fake_feel(g=1.6)                 # the other way
+    steer.apply(st, [(np.ones((10, 2)) * k, f) for k, f in enumerate([far, near, back])])
+    assert len(st["cells"]) == 4  # the start and three new styles
+    more = steer.options(st, "peak_g", 1)
+    assert [m["feel"] for m in more] == [near, far]  # least other change first
+    assert [m["feel"] for m in steer.options(st, "peak_g", -1)] == [back]
+    assert steer.counts(st)[("hairpins", 1)] == 1  # far gained hairpins
+
+
+def test_a_better_track_takes_its_style():
+    st = steer.begin(np.zeros((10, 2)), fake_feel())
+    weak, strong = fake_feel(g=1.9, q=20), fake_feel(g=1.9, q=40)  # same style
+    steer.apply(st, [(np.ones((10, 2)), weak), (np.ones((10, 2)) * 2, strong)])
+    assert len(st["cells"]) == 2 and st["cells"][steer.cell_of(strong)]["feel"] is strong
+
+
+def test_exploring_the_circle_finds_braking_zones():
+    g = steer.start_genome("Circle")
+    f0, _ = steer.drive(g)
+    assert f0["braking_zones"] == 0  # flat out all the way round
+    with Pool(4) as pool:
+        st = steer.explore(g, f0, pool, laps=8, workers=4, log=None)
+    assert st["driven"] == 8
+    best = steer.options(st, "braking_zones", 1)
+    assert best and all(m["feel"]["braking_zones"] >= 1 for m in best)
+
+
+def test_children_never_loop_forever_when_everything_breaks(monkeypatch):
+    st = steer.begin(steer.start_genome("Monza"), fake_feel())
+    monkeypatch.setattr(steer.validity, "check", lambda line: (False, "broken"))
+    out = steer.jobs(st, np.random.default_rng(0), 8)
+    assert out == [] and st["invalid"] == 160  # gave up after 20 tries per child
+    assert st["step"] < 0.05  # and will try smaller changes next
+
+
+def test_f1_uses_its_own_bins_and_workers_drive_f1(monkeypatch):
+    monkeypatch.setattr(steer.config, "CAR", "F1")
+    monkeypatch.setitem(os.environ, "COCONUT_CAR", "F1")  # workers start fresh and read it from here
+    assert steer.cell_of(fake_feel(g=4.0))[1] == 2  # 4.0 G is in the third F1 bin ..... 3.26 + 2 * 0.27 = 3.80
+    assert steer.min_move("peak_g") > 0.07
+    with Pool(2) as pool:
+        (_, f), = pool.map(steer.evaluate, [steer.start_genome("Monza")])
+    assert f["peak_g"] > 3  # Formula E never gets near 3 G
+
+
+def test_export_writes_a_closed_4km_centreline(tmp_path):
+    g = steer.start_genome("Monza")
+    line_csv, points_csv = steer.export(g, tmp_path / "monza")
+    line = np.loadtxt(line_csv, delimiter=",")
+    assert line.shape == (800, 4) and np.allclose(line[:, 2:], 6.0)  # 5 m steps and 6 m each side
+    assert abs(tracks.length(line[:, :2]) - 4000) < 2
+    assert open(line_csv).readline().startswith("# x_m,y_m,w_tr_right_m,w_tr_left_m")
+    assert np.allclose(np.loadtxt(points_csv, delimiter=","), g, atol=1e-3)
+
+
+def test_window_explores_and_takes_an_option():
+    with Pool(4) as pool:
+        fig = steer_window.open_steering("Monza", pool, budget_s=1, log=lambda x: None)
+        s = fig._steer
+        button(fig, "fewer straights")
+        assert s["explore"] is None and "Explore first" in s["msg"]  # nothing runs until Explore is clicked
+        explore(fig)
+        assert not any(b.label.get_text() == "fewer straights (0)" for b in fig._keep)
+        button(fig, "fewer straights")
+        assert s["picks"], s["msg"]
+        assert s["picks"][0]["feel"]["straights"] < s["trail"][0]["feel"]["straights"]
+
+
+def test_every_option_is_reachable_by_paging():
+    with Pool(4) as pool:
+        fig = steer_window.open_steering("Monza", pool, budget_s=6, log=lambda x: None)
+        s = fig._steer
+        explore(fig)
+        count = lambda b: int(b.label.get_text().split("(")[1][:-1])  # a label like less G 31 -> 31
+        b = max(fig._keep[:10], key=count)  # the button with the most options
+        n = count(b)
+        assert n > steer.N_PICKS
+        b._observers.process("clicked", None)
+        assert len(s["picks"]) == n  # all of them not just 4
+        button(fig, ">")
+        assert s["page"] == 1
+        want = s["picks"][steer.N_PICKS]  # option 5
+        fig.canvas.draw()
+        click(fig, *fig.axes[3].transAxes.transform((0.5, 0.5)))  # the first option box
+        assert s["trail"][-1]["feel"] is want["feel"]
+
+
+def test_a_click_without_a_drag_is_not_an_edit():
+    with Pool(2) as pool:
+        fig = steer_window.open_steering("Monza", pool, log=lambda x: None)
+        s, ax = fig._steer, fig.axes[1]
+        fig.canvas.draw()
+        x, y = ax.transData.transform(s["genome"][0])
+        for name in ("button_press_event", "button_release_event"):
+            fig.canvas.callbacks.process(name, MouseEvent(name, fig.canvas, x, y, button=1))
+        assert len(s["trail"]) == 1
+
+
+def test_chooser_hands_back_the_picked_car():
+    picked = []
+    fig = steer_window.choose_start(lambda name, car: picked.append((name, car)), car="FE")
+    fig._keep[0].set_active(1)  # Formula 1
+    monza = next(a for a in fig.axes if a.get_title() == "Monza")
+    fig.canvas.draw()
+    click(fig, *monza.transAxes.transform((0.5, 0.5)))
+    assert picked == [("Monza", "F1")]
+
+
+def test_export_button_writes_csv_and_speed_dreams_track(tmp_path):
+    with Pool(2) as pool:
+        fig = steer_window.open_steering("Monza", pool, save_dir=tmp_path, log=lambda x: None)
+        button(fig, "Export track")
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert any(n.endswith("_centreline.csv") for n in names) and any(n.endswith("_points.csv") for n in names)
+    sd = [p for p in tmp_path.iterdir() if p.is_dir() and p.name.startswith("coconut-monza-")]
+    assert sd and (sd[0] / f"{sd[0].name}.xml").exists() and (sd[0] / "README.txt").exists()

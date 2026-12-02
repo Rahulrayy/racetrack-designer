@@ -1,0 +1,8 @@
+# Versions confirmed working with the simulator on Python 3.12 (Windows), 18 Nov 2026.
+numpy==2.5.5
+scipy==1.18.1
+shapely==2.2.0
+matplotlib==3.11.2
+pytest==9.2.0
+# trajectory-planning-helpers==0.79 is also needed, but install it separately with --no-deps
+# (see README): its quadprog dependency isn't needed, and coconut/simulate.py stubs it out.
