@@ -84,7 +84,7 @@ lets them be shared.
 
 ## Setup
 
-Python 3.10 or newer.
+Python 3.12 or newer.
 
 ```bash
 python -m venv .venv

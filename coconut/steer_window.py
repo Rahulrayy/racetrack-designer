@@ -1,30 +1,38 @@
 """steering window started by scripts/steer.py .. pick a start then edit or steer one step at a time
 
-top ... the trail so far like Monza -> more G -> more G -> more hairpins ...... click any step to go back to it
-middle ..... the current track with its marks ...... drag the orange points to edit it ..... re-driven in about 1 s
-right .... its numbers and an Explore button and two buttons per axis for more and less .. Explore runs a
+header ... the app name .. the three steps of a round with the one you are on lit .... the car
+trail .... the steps so far like Monza -> more G -> more G -> more hairpins ...... click any step to go back to it
+left ..... the current track drawn as a road with its marks ...... drag the orange points to edit it ..... re-driven in about 1 s
+middle ... its numbers ...... the five you can steer marked .. with the change from the step before
+right .... an Explore button and its progress bar .. and per axis a more and a less button .... Explore runs a
   small MAP-Elites search around the current track for about 40 s in coconut/steer.py .... one search
   answers all ten buttons and each button then shows how many styles moved its way like more G 42
 bottom .. a buttons options 4 at a time with < > to page through all of them ..... every style that moved
   that way with the least change elsewhere first .... each with what changed ...... click one to take it and
   it becomes the next step ... explore again from there when you like
+status bar .... what just happened and what to do next
 save trail writes the trail to data/steer/ .. a .pkl with every step and a picture
 export track writes the current track to data/steer/ as a centreline csv .... x y every 5 m and the width
   each side in the TUM racetrack-database format ..... its 10 control points ... and a Speed Dreams
   track folder that goes straight into Speed Dreams if it is installed in the project folder
 """
 import pickle
+import textwrap
 import time
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button, RadioButtons
 from coconut import config, simulate, speed_dreams, steer, tracks, view
+from coconut.view import THEME
 
-BUDGET_S = 40
+BUDGET_S = 20
 GRAB_PX = 15
 SHORT = {"braking_zones": "zones", "peak_g": "peak G", "near_peak_g": "near peak", "straights": "straights",
          "hairpins": "hairpins"}
+NAMES = {"braking_zones": "braking zones", "peak_g": "peak G", "near_peak_g": "near peak G",
+         "straights": "straights", "hairpins": "hairpins"}
 
 
 def fmt(k, v):
@@ -36,13 +44,50 @@ def fmt(k, v):
     return f"{v:.0f}"
 
 
-def changes(f0, f, key):
-    # the asked axis first then any other that changed by half a unit or more .. eg peak G 1.95 -> 2.07
+def change_rows(f0, f, key):
+    # the asked axis first then any other that changed by half a unit or more .. eg peak G 1.95 2.07 True
     rows = []
     for k in [key] + [k for k in SHORT if k != key]:
         if k == key or abs(f[k] - f0[k]) >= steer.units()[k] / 2:
-            rows.append(f"{SHORT[k]:<9} {fmt(k, f0[k])} -> {fmt(k, f[k])}")
-    return "\n".join(rows) + f"\nquality   {f0['quality']:.0f} -> {f['quality']:.0f}"
+            rows.append((SHORT[k], fmt(k, f0[k]), fmt(k, f[k]), k == key))
+    return rows + [("quality", f"{f0['quality']:.0f}", f"{f['quality']:.0f}", False)]
+
+
+def changes(f0, f, key):
+    # the same as text .. eg peak G    1.95 -> 2.07
+    return "\n".join(f"{a:<9} {b} -> {c}" for a, b, c, _ in change_rows(f0, f, key))
+
+
+def paint(b, face, text, edge=None):
+    # recolour a matplotlib Button ...... no hover change so the colours stay plain
+    b.color = b.hovercolor = face
+    b.ax.set_facecolor(face)
+    b.label.set_color(text)
+    for sp in b.ax.spines.values():
+        sp.set_color(edge or THEME["line"])
+
+
+def make_button(fig, rect, label, size=8.5):
+    b = Button(fig.add_axes(rect), label)
+    b.label.set_fontsize(size)
+    paint(b, THEME["white"], THEME["ink"])
+    return b
+
+
+def cursor(fig, hand):
+    # a pointing hand over things you can click .... silently nothing on backends without cursors
+    try:
+        from matplotlib.backend_tools import Cursors
+        fig.canvas.set_cursor(Cursors.HAND if hand else Cursors.POINTER)
+    except Exception:
+        pass
+
+
+def title(fig, text):
+    try:
+        fig.canvas.manager.set_window_title(text)
+    except Exception:
+        pass
 
 
 CAR_LABELS = {"FE": "Formula E  (225 km/h, up to ~2 G)", "F1": "Formula 1  (~300 km/h, 5-6 G)",
@@ -53,90 +98,172 @@ CAR_LABELS = {"FE": "Formula E  (225 km/h, up to ~2 G)", "F1": "Formula 1  (~300
 def choose_start(on_pick, car=None):
     # a grid of everything you can start from and the car to drive it with ..... clicking a track calls
     # on_pick with the name and the car .... eg Monza and F1
+    view.use_font()
     names = steer.starts()
     cols = 7
     rows = int(np.ceil(len(names) / cols))
-    fig, axs = plt.subplots(rows, cols, figsize=(14, 2.3 * rows + 1.2))
-    fig.subplots_adjust(bottom=0.2)
-    fig.suptitle("Pick a car below, then a starting track (real circuits squeezed into 10 points and 4 km)",
-                 fontsize=12)
+    fig, axs = plt.subplots(rows, cols, figsize=(15, 2.2 * rows + 2.2), facecolor=THEME["white2"])
+    fig.subplots_adjust(left=0.015, right=0.985, top=0.87, bottom=0.2, wspace=0.08, hspace=0.12)
+    title(fig, "Racetrack Co-designer")
+    fig.text(0.015, 0.95, "Racetrack Co-designer", fontsize=13, fontweight="bold", color=THEME["green"], va="center")
+    fig.text(0.015, 0.91, "pick a car, then click a starting track. circuits are fitted to 10 points and 4 km.",
+             fontsize=9, color=THEME["muted"], va="center")
     keys = list(CAR_LABELS)
-    pick = RadioButtons(fig.add_axes([0.06, 0.02, 0.4, 0.15]), [CAR_LABELS[k] for k in keys],
-                        active=keys.index(car or config.CAR))
+    fig.text(0.015, 0.16, "Car", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
+    pick = RadioButtons(fig.add_axes([0.015, 0.01, 0.22, 0.14], frameon=False), [CAR_LABELS[k] for k in keys],
+                        active=keys.index(car or config.CAR), activecolor=THEME["green"])
+    for t in pick.labels:
+        t.set_fontsize(9)
     fig._keep = [pick]  # matplotlib drops widgets nobody holds on to
     spot = {}
     for a, name in zip(axs.flat, names + [None] * (rows * cols - len(names))):
-        a.axis("off")
         if name is None:
+            a.set_visible(False)
             continue
-        view.draw_track(a, steer.start_genome(name), 0, 0, 1, "black", lw=1.5)
-        a.set_title(name, fontsize=10)
-        a.set_aspect("equal")
+        view.style_card(a)
+        view.draw_track(a, steer.start_genome(name), 0, 0.1, 0.95, THEME["ink"], lw=1.6)
+        a.set_ylim(-0.66, 0.64)
+        a.set_title(name, fontsize=9, y=0.0, pad=5, color=THEME["ink"])
         spot[a] = name
+    hot = {"ax": None}
 
     def click(event):
         if event.inaxes in spot:
             on_pick(spot[event.inaxes], keys[[CAR_LABELS[k] for k in keys].index(pick.value_selected)])
 
+    def hover(event):
+        a = event.inaxes if event.inaxes in spot else None
+        if a is hot["ax"]:
+            return
+        if hot["ax"] is not None:
+            view.style_card(hot["ax"])
+        if a is not None:
+            view.style_card(a, face=THEME["green2"], edge=THEME["green"])
+        hot["ax"] = a
+        cursor(fig, a is not None)
+        fig.canvas.draw_idle()
+
     fig.canvas.mpl_connect("button_press_event", click)
+    fig.canvas.mpl_connect("motion_notify_event", hover)
     return fig
 
 
 def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
     # pool is a worker pool made once by the caller ... making one per step would eat seconds of every 40
+    view.use_font()
     genome = steer.start_genome(name)
     f, msg = steer.drive(genome)
     assert f is not None, f"{name} doesn't drive: {msg}"
     s = {"trail": [{"genome": genome, "feel": f, "how": name}], "genome": genome.copy(), "grab": None,
-         "explore": None, "view": None, "picks": [], "page": 0, "msg": f"Started from {name}."}
+         "explore": None, "view": None, "picks": [], "page": 0, "msg": f"started from {name}.", "tone": "info",
+         "hot": None, "hot_pt": None}
 
-    fig = plt.figure(figsize=(14, 8.3))
-    trail_ax = fig.add_axes([0.02, 0.82, 0.96, 0.15])
-    ax = fig.add_axes([0.02, 0.27, 0.40, 0.53])
-    info = fig.add_axes([0.44, 0.27, 0.25, 0.53])
-    pick_axs = [fig.add_axes([0.02 + k * 0.245, 0.01, 0.235, 0.23]) for k in range(steer.N_PICKS)]
-    info.axis("off")
+    fig = plt.figure(figsize=(15, 9), facecolor=THEME["white2"])
+    title(fig, f"Racetrack Co-designer - {name}")
+    # the first seven axes in this order .. tests find the track as axes[1] and the first option as axes[3]
+    trail_ax = fig.add_axes([0.015, 0.8, 0.97, 0.13])
+    ax = fig.add_axes([0.015, 0.31, 0.45, 0.475])
+    info = fig.add_axes([0.475, 0.31, 0.19, 0.475])
+    pick_axs = [fig.add_axes([0.015 + k * 0.2437, 0.075, 0.2363, 0.175]) for k in range(steer.N_PICKS)]
+    thumbs = [fig.add_axes([0.02 + k * 0.2437, 0.085, 0.085, 0.155]) for k in range(steer.N_PICKS)]
+    for a in [trail_ax, ax, info] + pick_axs:
+        view.style_card(a)
+    for a in [info] + pick_axs:
+        a.set_aspect("auto")
+    for a in thumbs:
+        a.axis("off")
+    status = fig.add_axes([0.015, 0.015, 0.97, 0.045])
+    view.style_card(status)
+    status.set_aspect("auto")
+    prog = fig.add_axes([0.68, 0.7, 0.305, 0.006])
+    prog.axis("off")
+    fig.text(0.015, 0.963, "Racetrack Co-designer", fontsize=12, fontweight="bold", color=THEME["green"],
+             va="center")
+    head_r = fig.text(0.985, 0.963, "", fontsize=9, color=THEME["muted"], va="center", ha="right")
+    opt_t = fig.text(0.015, 0.275, "", fontsize=9, va="center")
+    opt_n = fig.text(0.893, 0.275, "", fontsize=8.5, color=THEME["muted"], va="center", ha="right")
 
     def now():
         return s["trail"][-1]
 
+    def say(msg, tone="info"):
+        s["msg"], s["tone"] = msg, tone
+
+    def fit_x(a, x0, y0, y1):
+        # equal aspect without the axes moving ...... x runs right from x0 as far as the box is wide
+        bb = a.get_position()
+        w, h = bb.width * fig.get_figwidth(), bb.height * fig.get_figheight()
+        a.set_ylim(y0, y1)
+        a.set_xlim(x0, x0 + (y1 - y0) * w / h)
+        a.set_aspect("auto")
+
     def draw_trail():
         trail_ax.clear()
+        view.style_card(trail_ax)
+        n = len(s["trail"])
+        fit_x(trail_ax, -0.6, -1.12, 0.62)
         for k, step in enumerate(s["trail"]):
-            last = k == len(s["trail"]) - 1
-            view.draw_track(trail_ax, step["genome"], k, 0, 0.8, "black" if last else "0.45", lw=2 if last else 1)
-            trail_ax.text(k, -0.55, step["how"], ha="center", va="top", fontsize=8,
-                          fontweight="bold" if last else "normal")
+            last = k == n - 1
+            if last:
+                trail_ax.add_patch(Rectangle((k - 0.47, -1.07), 0.94, 1.64, fc="none", ec=THEME["green"], lw=1.2))
+            view.draw_track(trail_ax, step["genome"], k, 0.05, 0.7, THEME["ink"] if last else THEME["muted"],
+                            lw=1.6 if last else 1)
+            trail_ax.text(k, -0.42, textwrap.fill(textwrap.shorten(step["how"], 22, placeholder="..."), 12),
+                          ha="center", va="top", fontsize=6.5, linespacing=1.1,
+                          color=THEME["green"] if last else THEME["muted"], fontweight="bold" if last else "normal")
             if k:
-                trail_ax.annotate("", xy=(k - 0.45, 0), xytext=(k - 0.55, 0), arrowprops=dict(arrowstyle="->"))
-        trail_ax.set_xlim(-0.6, max(len(s["trail"]), 8) - 0.4)
-        trail_ax.set_ylim(-0.8, 0.5)
-        trail_ax.set_aspect("equal")
-        trail_ax.axis("off")
-        trail_ax.set_title("Your steps (click one to go back to it)", fontsize=9, loc="left")
+                trail_ax.text(k - 0.5, 0.05, ">", ha="center", va="center", fontsize=8, color=THEME["muted"])
+        trail_ax.text(0.995, 0.92, "steps (click one to go back)", transform=trail_ax.transAxes, fontsize=7.5,
+                      color=THEME["muted"], ha="right", va="top")
 
     def draw_main():
         ax.clear()
+        view.style_card(ax)
         c = tracks.centreline(s["genome"])
-        closed = np.vstack((c, c[:1]))
-        s["line"], = ax.plot(closed[:, 0], closed[:, 1], color="black", lw=2)
-        s["dots"] = ax.scatter(*s["genome"].T, s=80, color="tab:orange", ec="black", lw=0.5, zorder=6)
+        s["line"] = view.draw_road(ax, c)
         view.draw_marks(ax, c, now()["feel"])
-        ax.plot([c[0, 0]], [c[0, 1]], "s", color="tab:green", ms=8, zorder=7)
-        pad = 0.12 * np.ptp(c, axis=0).max()
-        ax.set_xlim(c[:, 0].min() - pad, c[:, 0].max() + pad)
-        ax.set_ylim(c[:, 1].min() - pad, c[:, 1].max() + pad)
-        ax.set_aspect("equal")
-        ax.axis("off")
-        ax.set_title("Drag the orange points to edit; green square = start line", fontsize=9)
+        s["dots"] = ax.scatter(*s["genome"].T, s=60, color=THEME["green"], ec=THEME["white"], lw=1.2, zorder=8)
+        span = np.ptp(c, axis=0).max()
+        ax.set_xlim(c[:, 0].min() - 0.1 * span, c[:, 0].max() + 0.1 * span)
+        ax.set_ylim(c[:, 1].min() - 0.2 * span, c[:, 1].max() + 0.14 * span)  # room for the title and legend
+        ax.text(0.02, 0.975, "Track", transform=ax.transAxes, fontsize=9, fontweight="bold", va="top")
+        ax.text(0.98, 0.975, "drag the green points to edit", transform=ax.transAxes, fontsize=7.5,
+                color=THEME["muted"], va="top", ha="right")
 
     def draw_info():
         info.clear()
-        info.axis("off")
-        msg = s["msg"].replace(", ", "\n").replace(": ", ":\n", 1)  # one count per line so it fits the column
-        car = simulate.CARS[config.CAR]["name"]
-        info.text(0, 1, f"Now: {now()['how']}   ({car})\n\n" + view.feel_lines(now()["feel"]) + f"\n\n{msg}",
-                  va="top", fontsize=9, family="monospace")
+        view.style_card(info)
+        info.set_aspect("auto")
+        info.set_xlim(0, 1)
+        info.set_ylim(0, 1)
+        f, prev = now()["feel"], (s["trail"][-2]["feel"] if len(s["trail"]) > 1 else None)
+        info.text(0.07, 0.975, "Stats", fontsize=9, fontweight="bold", va="top")
+        y = 0.88
+        for row in view.feel_rows(f):
+            if row is None:
+                y -= 0.035
+                continue
+            label, value, key = row
+            info.text(0.07, y, label, fontsize=8, va="center", color=THEME["ink"] if key else THEME["muted"])
+            info.text(0.93, y, value, fontsize=8, va="center", ha="right",
+                      color=THEME["green"] if key else THEME["ink"], fontweight="bold" if key else "normal")
+            if key and prev is not None and abs(f[key] - prev[key]) > 1e-9:
+                d = f[key] - prev[key]
+                txt = f"{d:+.1%}" if key == "near_peak_g" else f"{d:+.2f}" if key == "peak_g" else f"{d:+.0f}"
+                info.text(0.68, y, txt, fontsize=7, color=THEME["muted"], va="center", ha="right")
+            y -= 0.06
+
+    def draw_status():
+        status.clear()
+        view.style_card(status)
+        status.set_aspect("auto")
+        status.set_xlim(0, 1)
+        status.set_ylim(0, 1)
+        prefix = {"bad": "error: ", "warn": "note: "}.get(s["tone"], "")
+        text = textwrap.shorten(prefix + " ".join(s["msg"].split()), 175, placeholder=" ...")
+        status.text(0.01, 0.5, text, fontsize=8.5, va="center",
+                    color=THEME["green"] if s["tone"] == "good" else THEME["ink"],
+                    fontweight="bold" if s["tone"] == "bad" else "normal")
 
     def on_page():
         # the options on screen ..... 4 of the buttons whole list ... eg options 5-8 of 17
@@ -146,22 +273,42 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
 
     def draw_picks():
         shown, first = on_page(), s["page"] * steer.N_PICKS
-        for k, a in enumerate(pick_axs):
+        for k, (a, t) in enumerate(zip(pick_axs, thumbs)):
             a.clear()
-            a.axis("off")
+            t.clear()
+            t.axis("off")
+            hot = s["hot"] == k
+            view.style_card(a, edge=THEME["green"] if hot else None)
+            a.set_aspect("auto")
+            a.set_xlim(0, 1)
+            a.set_ylim(0, 1)
             if k < len(shown):
                 p = shown[k]
-                view.draw_track(a, p["genome"], 0, 0, 1, "tab:blue", lw=1.5)
-                a.text(0.6, 0.45, f"option {first + k + 1}\n" + changes(now()["feel"], p["feel"], s["view"][0]),
-                       va="top", fontsize=8, family="monospace")
-                a.set_xlim(-0.55, 2.0)
-                a.set_ylim(-0.55, 0.55)
-                a.set_aspect("equal")
+                view.draw_track(t, p["genome"], 0, 0, 1, THEME["green"] if hot else THEME["ink"], lw=1.4)
+                t.set_xlim(-0.58, 0.58)
+                t.set_ylim(-0.58, 0.58)
+                t.set_aspect("equal", adjustable="box")
+                a.text(0.40, 0.88, f"option {first + k + 1}", fontsize=8.5, fontweight="bold", va="top")
+                y = 0.7
+                for label, before, after, main in change_rows(now()["feel"], p["feel"], s["view"][0])[:7]:
+                    col = THEME["green"] if main else THEME["ink"] if label != "quality" else THEME["muted"]
+                    a.text(0.40, y, label, fontsize=7.5, color=col, va="center")
+                    a.text(0.97, y, f"{before} > {after}", fontsize=7.5, color=col, va="center", ha="right",
+                           fontweight="bold" if main else "normal")
+                    y -= 0.105
+            elif k == 0:
+                a.text(0.5, 0.5, "explore, then pick\na direction", fontsize=8, color=THEME["muted"],
+                       ha="center", va="center")
         if s["picks"]:
             key, sign = s["view"]
-            pick_axs[0].set_title(f"{steer.WORDS[key][0 if sign > 0 else 1]}: options {first + 1}-{first + len(shown)} "
-                                  f"of {len(s['picks'])} (least change elsewhere first; arrows for more). "
-                                  f"Click one to take it.", fontsize=9, loc="left")
+            pages = (len(s["picks"]) - 1) // steer.N_PICKS + 1
+            opt_t.set_text(f"Options: {steer.WORDS[key][0 if sign > 0 else 1]}   "
+                           f"({first + 1}-{first + len(shown)} of {len(s['picks'])}, least change elsewhere first)")
+            opt_n.set_text(f"page {s['page'] + 1}/{pages}")
+        else:
+            opt_t.set_text("Options")
+            opt_n.set_text("")
+        opt_t.set_fontweight("bold")
 
     def page(step):
         def flip(event):
@@ -179,9 +326,26 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         for b, (key, sign) in zip(buttons, directions):
             word = steer.WORDS[key][0 if sign > 0 else 1]
             b.label.set_text(f"{word} ({n[(key, sign)]})" if st else word)
+            if s["view"] == (key, sign):
+                paint(b, THEME["green"], THEME["white"], THEME["green"])
+            elif st is not None and n[(key, sign)] > 0:
+                paint(b, THEME["green2"], THEME["ink"], THEME["green2"])
+            else:
+                paint(b, THEME["white2"], THEME["muted"])
+        for t, a in zip(captions, config.axes()):
+            t.set_text(f"{NAMES[a['key']]}  {fmt(a['key'], now()['feel'][a['key']])}")
         running = st is not None and not st["done"]
         go.label.set_text(f"Exploring ... {time.perf_counter() - st['t0']:.0f}/{budget_s} s" if running else
                           f"Explore again ({budget_s} s)" if st else f"Explore around this track ({budget_s} s)")
+        prog.clear()
+        prog.axis("off")
+        prog.set_xlim(0, 1)
+        prog.set_ylim(0, 1)
+        prog.barh(0.5, 1, height=1, color=THEME["line"])
+        if st is not None:
+            prog.barh(0.5, 1.0 if st["done"] else min((time.perf_counter() - st["t0"]) / budget_s, 1.0),
+                      height=1, color=THEME["green"])
+        head_r.set_text(f"{simulate.CARS[config.CAR]['name']}  |  step {len(s['trail'])}: {now()['how']}")
 
     def redraw():
         draw_trail()
@@ -189,13 +353,14 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         draw_info()
         draw_picks()
         label_buttons()
+        draw_status()
         fig.canvas.draw_idle()
 
     # exploring only when Explore is clicked ... a small MAP-Elites around the current track .... batches in
     # the pool polled by a timer so the window stays usable and the button counts grow as it goes
     def explore(event=None):
         if s["explore"] is not None and not s["explore"]["done"]:
-            s["msg"] = "Already exploring."
+            say("Already exploring.", "warn")
             return redraw()
         st = steer.begin(now()["genome"], now()["feel"])
         st.update(rng=np.random.default_rng(int(time.time())), t0=time.perf_counter(), done=False)
@@ -205,7 +370,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         st["timer"] = fig.canvas.new_timer(interval=250)
         st["timer"].add_callback(poll)
         st["timer"].start()
-        s["msg"] = "Exploring around this track ..."
+        say("Exploring around this track ... the more / less buttons fill up as styles are found.")
         log(s["msg"])
         redraw()
 
@@ -242,17 +407,18 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         took, batch = now_t - st["t0"], now_t - st["sent"]
         if took + batch <= budget_s:  # only start a batch that can finish inside the budget
             submit(st)
-            s["msg"] = f"Exploring {took:.0f}/{budget_s} s: {steer.report(st)}"
+            say(f"Exploring {took:.0f}/{budget_s} s: {steer.report(st)}")
         else:
             st["timer"].stop()
             st["done"] = True
-            s["msg"] = f"Explored in {took:.0f} s: {steer.report(st)}. Press a button to see its options."
+            say(f"Explored in {took:.0f} s: {steer.report(st)}. Press a more / less button to see its options.",
+                "good")
         log(s["msg"])
         if s["view"]:  # options on screen grow with the map
             s["picks"] = steer.options(st, *s["view"], k=None)
-        draw_info()
         draw_picks()
         label_buttons()
+        draw_status()
         fig.canvas.draw_idle()
 
     def show(key, sign):
@@ -260,12 +426,14 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
             st = s["explore"]
             word = steer.WORDS[key][0 if sign > 0 else 1]
             if st is None:
-                s["msg"] = f"Click Explore first: it finds the options for every button at once ({budget_s} s)."
+                say(f"Click Explore first: it finds the options for every button at once ({budget_s} s).", "warn")
                 return redraw()
             s["view"], s["picks"], s["page"] = (key, sign), steer.options(st, key, sign, k=None), 0
             if not s["picks"]:
-                s["msg"] = (f"Nothing found yet for {word}; still exploring." if not st["done"] else
-                            f"Nothing moved that way ({word}). Try another button, edit, or explore again.")
+                say(f"Nothing found yet for {word}; still exploring." if not st["done"] else
+                    f"Nothing moved that way ({word}). Try another button, edit, or explore again.", "warn")
+            else:
+                say(f"{len(s['picks'])} options for {word}. Click one to take it, or use < > to see more.")
             redraw()
         return pressed
 
@@ -273,7 +441,14 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         s["trail"].append({"genome": genome, "feel": f, "how": how})
         s["genome"] = genome.copy()
         arrive()
-        s["msg"] = "Click Explore to find options from here, or edit it."
+        say("Click Explore to find options from here, or edit it.")
+
+    def pick_at(event):
+        # which option card a mouse event is over ...... the card or its thumbnail
+        for k, (a, t) in enumerate(zip(pick_axs, thumbs)):
+            if event.inaxes is a or event.inaxes is t:
+                return k
+        return None
 
     # clicks .... the trail goes back ...... options take one .... handles start a drag
     def press(event):
@@ -283,29 +458,53 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
                 del s["trail"][k + 1:]
                 s["genome"] = now()["genome"].copy()
                 arrive()
-                s["msg"] = f"Back at step {k + 1}. " + (
+                say(f"Back at step {k + 1}. " + (
                     f"Explored before: {steer.report(s['explore'])}." if s["explore"]
-                    else "Click Explore to find options.")
+                    else "Click Explore to find options."))
                 redraw()
             return
-        for k, a in enumerate(pick_axs):
-            if event.inaxes is a and k < len(on_page()):
-                p, (key, sign) = on_page()[k], s["view"]
-                take(p["genome"], p["feel"], steer.WORDS[key][0 if sign > 0 else 1])
-                return redraw()
+        k = pick_at(event)
+        if k is not None and k < len(on_page()):
+            p, (key, sign) = on_page()[k], s["view"]
+            s["hot"] = None
+            take(p["genome"], p["feel"], steer.WORDS[key][0 if sign > 0 else 1])
+            return redraw()
         if event.inaxes is not ax or event.button != 1:
             return
         px = ax.transData.transform(s["genome"])
         d = np.hypot(*(px - (event.x, event.y)).T)
         s["grab"] = int(np.argmin(d)) if d.min() < GRAB_PX else None
 
+    def hover(event):
+        # highlight the option card or control point under the mouse ....... the hand cursor over anything clickable
+        k = pick_at(event)
+        k = k if k is not None and k < len(on_page()) else None
+        if k != s["hot"]:
+            s["hot"] = k
+            draw_picks()
+            fig.canvas.draw_idle()
+        pt = None
+        if event.inaxes is ax and "dots" in s:
+            d = np.hypot(*(ax.transData.transform(s["genome"]) - (event.x, event.y)).T)
+            pt = int(np.argmin(d)) if d.min() < GRAB_PX else None
+        if pt != s["hot_pt"]:
+            s["hot_pt"] = pt
+            s["dots"].set_sizes([130 if i == pt else 60 for i in range(len(s["genome"]))])
+            fig.canvas.draw_idle()
+        trail_hit = event.inaxes is trail_ax and event.xdata is not None and \
+            0 <= int(round(event.xdata)) < len(s["trail"]) - 1
+        cursor(fig, k is not None or pt is not None or trail_hit)
+
     def move(event):
-        if s["grab"] is None or event.inaxes is not ax:
+        if s["grab"] is None:
+            return hover(event)
+        if event.inaxes is not ax:
             return
         s["genome"][s["grab"]] = event.xdata, event.ydata
         pts = steer.spline(s["genome"])
-        s["line"].set_data(pts[:, 0], pts[:, 1])
-        s["line"].set_color("0.5")
+        closed = np.vstack((pts, pts[:1]))
+        s["line"].set_data(closed[:, 0], closed[:, 1])
+        s["line"].set_color(THEME["muted"])
         s["dots"].set_offsets(s["genome"])
         fig.canvas.draw_idle()
 
@@ -320,11 +519,11 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         f, why = steer.drive(g)
         if f is None:
             s["genome"] = now()["genome"].copy()
-            s["msg"] = f"That edit doesn't work ({why}), put back."
+            say(f"That edit doesn't work ({why}), put back.", "bad")
         else:
             took = time.perf_counter() - t
             take(g, f, "edit")
-            s["msg"] = f"Edited and re-driven in {took:.1f} s. Click Explore to find options from here."
+            say(f"Edited and re-driven in {took:.1f} s. Click Explore to find options from here.", "good")
         redraw()
 
     def save(event):
@@ -333,8 +532,8 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         stem = out / f"{s['trail'][0]['how'].lower()}_{time.strftime('%Y%m%d_%H%M%S')}"
         with open(stem.with_suffix(".pkl"), "wb") as fh:  # the steps only not their maps
             pickle.dump([{k: t[k] for k in ("genome", "feel", "how")} for t in s["trail"]], fh)
-        fig.savefig(stem.with_suffix(".png"), dpi=90)
-        s["msg"] = f"Saved {len(s['trail'])} steps to {stem.name}.pkl and .png"
+        fig.savefig(stem.with_suffix(".png"), dpi=90, facecolor=fig.get_facecolor())
+        say(f"Saved {len(s['trail'])} steps to {stem.name}.pkl and .png", "good")
         redraw()
 
     def export(event):
@@ -345,38 +544,44 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
         sd_folder, _ = speed_dreams.write(now()["genome"], out, "coconut-" + stem.name.replace("_", "-"))
         # into the game too if its installed in the project folder .. not from tests which pass save_dir
         put = speed_dreams.install(sd_folder) if save_dir is None else None
-        s["msg"] = ("Exported this track: " + ", ".join(Path(f).name for f in files) + ", and "
-                    + (f"added it to Speed Dreams as {sd_folder.name}: building the 3D track (about 20 s), "
-                       f"then pick it in a race" if put else
-                       f"a Speed Dreams folder {sd_folder.name} (see HOW_TO.txt in it)"))
+        say("Exported this track: " + ", ".join(Path(f).name for f in files) + ", and "
+            + (f"added it to Speed Dreams as {sd_folder.name}: building the 3D track (about 20 s), "
+               f"then pick it in a race" if put else
+               f"a Speed Dreams folder {sd_folder.name} (see HOW_TO.txt in it)"), "good")
         log(s["msg"])
         redraw()
 
-    go = Button(fig.add_axes([0.71, 0.73, 0.265, 0.065]), "", color="#cfe3f5", hovercolor="#a9cdee")
+    # the steering column ...... Explore at the top then a caption and a more and a less button per axis
+    fig.text(0.68, 0.772, "steer", fontsize=9, fontweight="bold", va="center")
+    go = make_button(fig, [0.68, 0.712, 0.305, 0.05], "", size=9.5)
+    paint(go, THEME["green"], THEME["white"], THEME["green"])
+    go.label.set_fontweight("bold")
     go.on_clicked(explore)
-    buttons, directions = [], []
+    buttons, directions, captions = [], [], []
     for row, a in enumerate(config.axes()):
+        top = 0.676 - row * 0.0605
+        captions.append(fig.text(0.68, top, "", fontsize=7.5, color=THEME["muted"], va="center"))
         for col, sign in enumerate([1, -1]):
-            b = Button(fig.add_axes([0.71 + col * 0.135, 0.64 - row * 0.075, 0.13, 0.06]),
-                       steer.WORDS[a["key"]][col])
+            b = make_button(fig, [0.68 + col * 0.1545, top - 0.0495, 0.1505, 0.038], steer.WORDS[a["key"]][col], size=8)
             b.on_clicked(show(a["key"], sign))
             buttons.append(b)
             directions.append((a["key"], sign))
-    save_b = Button(fig.add_axes([0.71, 0.28, 0.13, 0.05]), "Save trail")
+    save_b = make_button(fig, [0.68, 0.31, 0.1505, 0.036], "Save trail")
     save_b.on_clicked(save)
-    export_b = Button(fig.add_axes([0.845, 0.28, 0.13, 0.05]), "Export track")
+    export_b = make_button(fig, [0.8345, 0.31, 0.1505, 0.036], "Export track")
     export_b.on_clicked(export)
-    prev_b = Button(fig.add_axes([0.885, 0.245, 0.045, 0.03]), "<")
-    next_b = Button(fig.add_axes([0.935, 0.245, 0.045, 0.03]), ">")
+    prev_b = make_button(fig, [0.905, 0.259, 0.038, 0.032], "<", size=10)
+    next_b = make_button(fig, [0.947, 0.259, 0.038, 0.032], ">", size=10)
     prev_b.on_clicked(page(-1))
     next_b.on_clicked(page(1))
     fig._keep = buttons + [go, save_b, export_b, prev_b, next_b]  # matplotlib drops buttons nobody holds on to
     fig._steer = s                      # for tests
 
     fig.canvas.mpl_connect("close_event", lambda e: stop())
+    fig.canvas.mpl_connect("resize_event", lambda e: (draw_trail(), fig.canvas.draw_idle()))
     for ev, fn in [("button_press_event", press), ("motion_notify_event", move), ("button_release_event", release)]:
         fig.canvas.mpl_connect(ev, fn)
-    s["msg"] += " Edit it, or click Explore to find options for every button."
+    say(s["msg"] + " Drag a green point to edit it, or click Explore to find options for every button.")
     redraw()
     return fig
 
