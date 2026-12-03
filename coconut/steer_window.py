@@ -16,7 +16,7 @@ export track writes the current track to data/steer/ as a centreline csv .... x 
   each side in the TUM racetrack-database format ..... its 10 control points ... and a Speed Dreams
   track folder that goes straight into Speed Dreams if it is installed in the project folder
 """
-import pickle
+import re
 import textwrap
 import time
 from pathlib import Path
@@ -24,7 +24,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button, RadioButtons
-from coconut import config, simulate, speed_dreams, steer, tracks, view
+from coconut import config, simulate, speed_dreams, steer, track_io, tracks, view
 from coconut.view import THEME
 
 BUDGET_S = 20
@@ -95,9 +95,29 @@ CAR_LABELS = {"FE": "Formula E  (225 km/h, up to ~2 G)", "F1": "Formula 1  (~300
               "SD360": "Speed Dreams Cavallo 360  (~280 km/h, ~1.6 G)"}
 
 
-def choose_start(on_pick, car=None):
+def drive_steps(steps):
+    # loaded steps -> a trail driven with the car in use ...... stops at the first step that doesnt drive
+    trail = []
+    for k, st in enumerate(steps):
+        f, why = steer.drive(st["genome"])
+        if f is None:
+            return trail, f"step {k + 1} ({st['how']}) doesn't drive with this car: {why}"
+        trail.append({"genome": st["genome"], "feel": f, "how": st["how"]})
+    return trail, ""
+
+
+def open_file(path):
+    # a file -> name and steps or None and why .... for the start screen and the Open button
+    try:
+        return track_io.load(path), ""
+    except ValueError as e:
+        return None, f"Couldn't open {Path(path).name}: {e}."
+
+
+def choose_start(on_pick, car=None, ask=None):
     # a grid of everything you can start from and the car to drive it with ..... clicking a track calls
-    # on_pick with the name and the car .... eg Monza and F1
+    # on_pick with the name and the car .... eg Monza and F1 .... Open saved track calls it with the files name
+    # the car and its steps ...... ask picks the file .. a file dialog unless a test passes its own
     view.use_font()
     names = steer.starts()
     cols = 7
@@ -109,12 +129,31 @@ def choose_start(on_pick, car=None):
     fig.text(0.015, 0.91, "pick a car, then click a starting track. circuits are fitted to 10 points and 4 km.",
              fontsize=9, color=THEME["muted"], va="center")
     keys = list(CAR_LABELS)
-    fig.text(0.015, 0.16, "Car", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
+    fig.text(0.015, 0.16, "Car Select", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
     pick = RadioButtons(fig.add_axes([0.015, 0.01, 0.22, 0.14], frameon=False), [CAR_LABELS[k] for k in keys],
                         active=keys.index(car or config.CAR), activecolor=THEME["green"])
     for t in pick.labels:
         t.set_fontsize(9)
-    fig._keep = [pick]  # matplotlib drops widgets nobody holds on to
+    chosen = lambda: keys[[CAR_LABELS[k] for k in keys].index(pick.value_selected)]
+    open_b = make_button(fig, [0.78, 0.09, 0.205, 0.05], "Open saved track...", size=9)
+    paint(open_b, THEME["green"], THEME["white"], THEME["green"])
+    open_b.label.set_fontweight("bold")
+    note = fig.text(0.985, 0.075, "a saved trail (.json/.pkl), or an exported\n_points.csv or _centreline.csv",
+                    fontsize=7.5, color=THEME["muted"], ha="right", va="top")
+
+    def open_saved(event):
+        path = (ask or (lambda: track_io.ask_path(fig)))()
+        if not path:
+            return
+        got, why = open_file(path)
+        if got is None:
+            note.set_text(textwrap.fill(why, 60))
+            note.set_color(THEME["ink"])
+            return fig.canvas.draw_idle()
+        on_pick(got[0], chosen(), got[1])
+
+    open_b.on_clicked(open_saved)
+    fig._keep = [pick, open_b]  # matplotlib drops widgets nobody holds on to
     spot = {}
     for a, name in zip(axs.flat, names + [None] * (rows * cols - len(names))):
         if name is None:
@@ -129,7 +168,7 @@ def choose_start(on_pick, car=None):
 
     def click(event):
         if event.inaxes in spot:
-            on_pick(spot[event.inaxes], keys[[CAR_LABELS[k] for k in keys].index(pick.value_selected)])
+            on_pick(spot[event.inaxes], chosen())
 
     def hover(event):
         a = event.inaxes if event.inaxes in spot else None
@@ -148,15 +187,22 @@ def choose_start(on_pick, car=None):
     return fig
 
 
-def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
+def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps=None, ask=None):
     # pool is a worker pool made once by the caller ... making one per step would eat seconds of every 40
+    # steps starts from an opened file instead of a named start .. each a how and a genome .. driven again here
+    # ask picks a file for the Open button .... a file dialog unless a test passes its own
     view.use_font()
-    genome = steer.start_genome(name)
-    f, msg = steer.drive(genome)
-    assert f is not None, f"{name} doesn't drive: {msg}"
-    s = {"trail": [{"genome": genome, "feel": f, "how": name}], "genome": genome.copy(), "grab": None,
-         "explore": None, "view": None, "picks": [], "page": 0, "msg": f"started from {name}.", "tone": "info",
-         "hot": None, "hot_pt": None}
+    opened = steps is not None
+    if not opened:
+        steps = [{"how": name, "genome": steer.start_genome(name)}]
+    trail, why = drive_steps(steps)
+    if not trail:
+        raise ValueError(f"{name} doesn't drive: {why}")
+    s = {"trail": trail, "genome": trail[-1]["genome"].copy(), "grab": None,
+         "explore": None, "view": None, "picks": [], "page": 0, "tone": "info", "hot": None, "hot_pt": None,
+         "msg": (f"Opened {name}: {len(trail)} step{'s' if len(trail) > 1 else ''}." if opened
+                 else f"started from {name}.")
+         + (f" {why}, so the trail stops before it." if why else "")}
 
     fig = plt.figure(figsize=(15, 9), facecolor=THEME["white2"])
     title(fig, f"Racetrack Co-designer - {name}")
@@ -526,20 +572,60 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
             say(f"Edited and re-driven in {took:.1f} s. Click Explore to find options from here.", "good")
         redraw()
 
-    def save(event):
-        out = save_dir or config.DATA_DIR / "steer"
+    def where():
+        # data/steer/monza_20261203_164500 ...... the start name made safe for a file name
+        out = Path(save_dir or config.DATA_DIR / "steer")
         out.mkdir(parents=True, exist_ok=True)
-        stem = out / f"{s['trail'][0]['how'].lower()}_{time.strftime('%Y%m%d_%H%M%S')}"
-        with open(stem.with_suffix(".pkl"), "wb") as fh:  # the steps only not their maps
-            pickle.dump([{k: t[k] for k in ("genome", "feel", "how")} for t in s["trail"]], fh)
+        safe = re.sub(r"[^a-z0-9]+", "-", s["trail"][0]["how"].lower()).strip("-") or "track"
+        return out, out / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}"
+
+    def guarded(fn):
+        # a failing save or export says why in the status line instead of failing silently
+        def run(event):
+            try:
+                fn(event)
+            except Exception as e:
+                say(f"{fn.__name__.capitalize()} failed: {type(e).__name__}: {e}", "bad")
+                log(s["msg"])
+                redraw()
+        run.__name__ = fn.__name__
+        return run
+
+    @guarded
+    def save(event):
+        out, stem = where()
+        path = track_io.save(s["trail"], stem)  # the steps only not their maps
         fig.savefig(stem.with_suffix(".png"), dpi=90, facecolor=fig.get_facecolor())
-        say(f"Saved {len(s['trail'])} steps to {stem.name}.pkl and .png", "good")
+        say(f"Saved {len(s['trail'])} steps to {path.name} and .png in {out}. Open it later from the start "
+            f"screen or with Open...", "good")
         redraw()
 
+    @guarded
+    def open_track(event):
+        path = (ask or (lambda: track_io.ask_path(fig, save_dir)))()
+        if not path:
+            return
+        got, why = open_file(path)
+        if got is None:
+            say(why, "bad")
+            return redraw()
+        trail, why = drive_steps(got[1])
+        if not trail:
+            say(f"Couldn't open {Path(path).name}: {why}.", "bad")
+            return redraw()
+        stop()
+        s["trail"][:] = trail
+        s["genome"] = now()["genome"].copy()
+        arrive()
+        say(f"Opened {Path(path).name}: {len(trail)} step{'s' if len(trail) > 1 else ''}"
+            + (f". {why}, so the trail stops before it." if why else ". Edit it, or click Explore."),
+            "warn" if why else "good")
+        log(s["msg"])
+        redraw()
+
+    @guarded
     def export(event):
-        out = save_dir or config.DATA_DIR / "steer"
-        out.mkdir(parents=True, exist_ok=True)
-        stem = out / f"{s['trail'][0]['how'].lower()}_{time.strftime('%Y%m%d_%H%M%S')}"
+        out, stem = where()
         files = steer.export(now()["genome"], stem)
         sd_folder, _ = speed_dreams.write(now()["genome"], out, "coconut-" + stem.name.replace("_", "-"))
         # into the game too if its installed in the project folder .. not from tests which pass save_dir
@@ -566,15 +652,17 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print):
             b.on_clicked(show(a["key"], sign))
             buttons.append(b)
             directions.append((a["key"], sign))
-    save_b = make_button(fig, [0.68, 0.31, 0.1505, 0.036], "Save trail")
+    open_b = make_button(fig, [0.68, 0.31, 0.0985, 0.036], "Open...")
+    open_b.on_clicked(open_track)
+    save_b = make_button(fig, [0.7835, 0.31, 0.0985, 0.036], "Save trail")
     save_b.on_clicked(save)
-    export_b = make_button(fig, [0.8345, 0.31, 0.1505, 0.036], "Export track")
+    export_b = make_button(fig, [0.887, 0.31, 0.098, 0.036], "Export track")
     export_b.on_clicked(export)
     prev_b = make_button(fig, [0.905, 0.259, 0.038, 0.032], "<", size=10)
     next_b = make_button(fig, [0.947, 0.259, 0.038, 0.032], ">", size=10)
     prev_b.on_clicked(page(-1))
     next_b.on_clicked(page(1))
-    fig._keep = buttons + [go, save_b, export_b, prev_b, next_b]  # matplotlib drops buttons nobody holds on to
+    fig._keep = buttons + [go, save_b, export_b, prev_b, next_b, open_b]  # matplotlib drops buttons nobody holds on to
     fig._steer = s                      # for tests
 
     fig.canvas.mpl_connect("close_event", lambda e: stop())

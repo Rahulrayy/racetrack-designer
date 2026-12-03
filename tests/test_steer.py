@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib.backend_bases import MouseEvent
-from coconut import steer, steer_window, validity, tracks
+from coconut import steer, steer_window, track_io, validity, tracks
 
 
 def fake_feel(zones=2, g=1.8, near=0.03, straights=2, pins=1, q=30):
@@ -162,3 +162,74 @@ def test_export_button_writes_csv_and_speed_dreams_track(tmp_path):
     assert any(n.endswith("_centreline.csv") for n in names) and any(n.endswith("_points.csv") for n in names)
     sd = [p for p in tmp_path.iterdir() if p.is_dir() and p.name.startswith("coconut-monza-")]
     assert sd and (sd[0] / f"{sd[0].name}.xml").exists() and (sd[0] / "README.txt").exists()
+
+
+def two_steps():
+    g = steer.start_genome("Monza")
+    return [{"how": "Monza", "genome": g, "feel": fake_feel()},
+            {"how": "more G", "genome": tracks.normalise(g * [1.1, 0.9]), "feel": fake_feel(g=1.9)}]
+
+
+def test_a_saved_trail_opens_again_step_by_step(tmp_path):
+    trail = two_steps()
+    path = track_io.save(trail, tmp_path / "monza_1")
+    name, steps = track_io.load(path)
+    assert name == "Monza" and [t["how"] for t in steps] == ["Monza", "more G"]
+    for a, b in zip(trail, steps):
+        assert np.allclose(a["genome"], b["genome"], atol=0.01)
+
+
+def test_exported_and_old_files_open_as_a_start(tmp_path):
+    import pickle
+    g = steer.start_genome("Monza")
+    line_csv, points_csv = steer.export(g, tmp_path / "monza")
+    _, (step,) = track_io.load(points_csv)
+    assert np.allclose(step["genome"], g, atol=0.01)
+    _, (step,) = track_io.load(line_csv)  # a centreline fitted back to 10 points
+    fit, line = tracks.centreline(step["genome"]), np.loadtxt(line_csv, delimiter=",")[:, :2]
+    assert validity.check(fit)[0]
+    assert np.mean(np.min(np.linalg.norm(line[:, None] - fit[None, ::4], axis=2), axis=1)) < 60
+    with open(tmp_path / "old.pkl", "wb") as fh:  # how Save trail wrote trails before
+        pickle.dump(two_steps(), fh)
+    assert [t["how"] for t in track_io.load(tmp_path / "old.pkl")[1]] == ["Monza", "more G"]
+
+
+def test_files_that_arent_tracks_say_why(tmp_path):
+    (tmp_path / "five.csv").write_text("x,y\n" + "\n".join(f"{k},{k * k}" for k in range(5)))
+    (tmp_path / "notes.json").write_text('{"hello": 1}')
+    (tmp_path / "track.xml").write_text("<x/>")
+    for name, words in [("five.csv", "5 points"), ("notes.json", "no steps"), ("track.xml", "can't open"),
+                        ("missing.json", "doesn't exist")]:
+        try:
+            track_io.load(tmp_path / name)
+            assert False, name
+        except ValueError as e:
+            assert words in str(e), (name, e)
+
+
+def test_save_then_open_in_the_window_brings_the_trail_back(tmp_path):
+    with Pool(2) as pool:
+        fig = steer_window.open_steering("Monza", pool, save_dir=tmp_path, log=lambda x: None,
+                                         steps=[{k: t[k] for k in ("how", "genome")} for t in two_steps()])
+        s = fig._steer
+        assert [t["how"] for t in s["trail"]] == ["Monza", "more G"] and all(t["feel"] for t in s["trail"])
+        button(fig, "Save trail")
+        saved = next(tmp_path.glob("*.json"))
+        del s["trail"][1:]
+        fig2 = steer_window.open_steering("Circle", pool, save_dir=tmp_path, log=lambda x: None,
+                                          ask=lambda: str(saved))
+        button(fig2, "Open...")
+        assert [t["how"] for t in fig2._steer["trail"]] == ["Monza", "more G"], fig2._steer["msg"]
+        fig3 = steer_window.open_steering("Circle", pool, log=lambda x: None, ask=lambda: str(tmp_path / "nope.csv"))
+        button(fig3, "Open...")
+        assert "Couldn't open" in fig3._steer["msg"] and len(fig3._steer["trail"]) == 1
+
+
+def test_chooser_opens_a_saved_track(tmp_path):
+    path = track_io.save(two_steps(), tmp_path / "t")
+    picked = []
+    fig = steer_window.choose_start(lambda *a: picked.append(a), car="FE", ask=lambda: str(path))
+    fig._keep[1]._observers.process("clicked", None)
+    (name, car, steps), = picked
+    assert name == "Monza" and car == "FE" and len(steps) == 2
+

@@ -6,6 +6,7 @@ python scripts/steer.py                 # pick a car and a start from a grid
 python scripts/steer.py --start Monza   # straight in .... Circle or any circuit in seeds/
 python scripts/steer.py --seconds 20    # shorter steps
 python scripts/steer.py --car F1        # preselect a car ...... FE F1 STOCK or SD360 ... needed with --start
+python scripts/steer.py --open data/steer/monza_20261203_164500.json   # carry on from a saved trail or track
 """
 import argparse
 import os
@@ -15,7 +16,7 @@ import matplotlib.pyplot as plt
 
 # so python scripts/x.py finds coconut
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from coconut import config, real_tracks, simulate, steer, steer_window
+from coconut import config, real_tracks, simulate, steer, steer_window, track_io
 
 
 def main():
@@ -23,25 +24,29 @@ def main():
     parser.add_argument("--start", help=f"start track: {', '.join(steer.starts())}")
     parser.add_argument("--car", choices=list(simulate.CARS), default=config.CAR,
                         help="FE = Formula E (default), F1 = Formula 1, STOCK = stock car, SD360 = Speed Dreams' car")
+    parser.add_argument("--open", help="a saved trail (.json/.pkl) or track (_points.csv/_centreline.csv) to start from")
     parser.add_argument("--seconds", type=int, default=steer_window.BUDGET_S,
                         help="seconds of exploring per Explore click")
     args = parser.parse_args()
     pools = []
 
-    def begin(name, car):
+    def begin(name, car, steps=None):
         # the car first .. the workers read it from the environment once when the pool starts them
         config.CAR = os.environ["COCONUT_CAR"] = car
         pools.append(Pool(config.N_WORKERS))  # one pool for the whole session
-        fig = steer_window.open_steering(name, pools[-1], budget_s=args.seconds)
+        fig = steer_window.open_steering(name, pools[-1], budget_s=args.seconds, steps=steps)
         steer_window.maximise(fig)
         fig.show()
 
-    if args.start:
+    if args.open:
+        name, steps = track_io.load(args.open)
+        begin(name, args.car, steps)
+    elif args.start:
         name = args.start if args.start.lower() == "circle" else real_tracks.proper_name(args.start)
         assert name in steer.starts(), f"no start called {args.start}: pick from {', '.join(steer.starts())}"
         begin(name, args.car)
     else:
-        chooser = steer_window.choose_start(lambda name, car: (begin(name, car), plt.close(chooser)), car=args.car)
+        chooser = steer_window.choose_start(lambda name, car, steps=None: (begin(name, car, steps), plt.close(chooser)), car=args.car)
     plt.show()
     for p in pools:
         p.terminate()
