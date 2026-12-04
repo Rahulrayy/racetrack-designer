@@ -1,17 +1,19 @@
 """steering window started by scripts/steer.py .. pick a start then edit or steer one step at a time
 
-header ... the app name .. the three steps of a round with the one you are on lit .... the car
+header ... the app name .. the car .... and the step you are on
 trail .... the steps so far like Monza -> more G -> more G -> more hairpins ...... click any step to go back to it
-left ..... the current track drawn as a road with its marks ...... drag the orange points to edit it ..... re-driven in about 1 s
+left ..... the current track drawn as a road with its marks ...... drag the green points to edit it
+  ..... re-driven in about 1 s
 middle ... its numbers ...... the five you can steer marked .. with the change from the step before
 right .... an Explore button and its progress bar .. and per axis a more and a less button .... Explore runs a
-  small MAP-Elites search around the current track for about 40 s in coconut/steer.py .... one search
+  small MAP-Elites search around the current track for about 20 s in coconut/steer.py .... one search
   answers all ten buttons and each button then shows how many styles moved its way like more G 42
 bottom .. a buttons options 4 at a time with < > to page through all of them ..... every style that moved
   that way with the least change elsewhere first .... each with what changed ...... click one to take it and
   it becomes the next step ... explore again from there when you like
 status bar .... what just happened and what to do next
-save trail writes the trail to data/steer/ .. a .pkl with every step and a picture
+save trail writes the trail to data/steer/ .. a .json with every step and a picture
+open ...... a saved trail or an exported track to carry on from .... coconut/track_io.py
 export track writes the current track to data/steer/ as a centreline csv .... x y every 5 m and the width
   each side in the TUM racetrack-database format ..... its 10 control points ... and a Speed Dreams
   track folder that goes straight into Speed Dreams if it is installed in the project folder

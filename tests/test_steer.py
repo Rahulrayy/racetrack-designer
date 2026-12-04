@@ -1,5 +1,6 @@
 """steering .. the steps small MAP-Elites map and its options and the window with starts Explore paging export"""
 import os
+import pickle
 import time
 from multiprocessing import Pool
 import numpy as np
@@ -180,7 +181,6 @@ def test_a_saved_trail_opens_again_step_by_step(tmp_path):
 
 
 def test_exported_and_old_files_open_as_a_start(tmp_path):
-    import pickle
     g = steer.start_genome("Monza")
     line_csv, points_csv = steer.export(g, tmp_path / "monza")
     _, (step,) = track_io.load(points_csv)
@@ -232,4 +232,3 @@ def test_chooser_opens_a_saved_track(tmp_path):
     fig._keep[1]._observers.process("clicked", None)
     (name, car, steps), = picked
     assert name == "Monza" and car == "FE" and len(steps) == 2
-
