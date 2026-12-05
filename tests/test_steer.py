@@ -106,11 +106,11 @@ def test_window_explores_and_takes_an_option():
     with Pool(4) as pool:
         fig = steer_window.open_steering("Monza", pool, budget_s=1, log=lambda x: None)
         s = fig._steer
-        button(fig, "fewer straights")
+        button(fig, "Fewer straights")
         assert s["explore"] is None and "Explore first" in s["msg"]  # nothing runs until Explore is clicked
         explore(fig)
-        assert not any(b.label.get_text() == "fewer straights (0)" for b in fig._keep)
-        button(fig, "fewer straights")
+        assert not any(b.label.get_text() == "Fewer straights (0)" for b in fig._keep)
+        button(fig, "Fewer straights")
         assert s["picks"], s["msg"]
         assert s["picks"][0]["feel"]["straights"] < s["trail"][0]["feel"]["straights"]
 

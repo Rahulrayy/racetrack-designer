@@ -120,7 +120,7 @@ def open_draw(on_done, car=None, log=print, mode="draw", rng=None):
             for k, (x, y) in enumerate(p):
                 ax.text(x, y, str(k + 1), fontsize=7.5, color=THEME["white"], ha="center", va="center",
                         fontweight="bold", zorder=6)
-            ax.annotate("start", p[0], xytext=(0, 14), textcoords="offset points", fontsize=7.5, ha="center",
+            ax.annotate("Start", p[0], xytext=(0, 14), textcoords="offset points", fontsize=7.5, ha="center",
                         color=THEME["green"], zorder=6)
         ax.text(0.015, 0.985, f"Points: {len(p)} / {N}", transform=ax.transAxes, fontsize=9, fontweight="bold",
                 va="top")

@@ -31,10 +31,10 @@ from coconut.view import THEME
 
 BUDGET_S = 20
 GRAB_PX = 15
-SHORT = {"braking_zones": "zones", "peak_g": "peak G", "near_peak_g": "near peak", "straights": "straights",
-         "hairpins": "hairpins"}
-NAMES = {"braking_zones": "braking zones", "peak_g": "peak G", "near_peak_g": "near peak G",
-         "straights": "straights", "hairpins": "hairpins"}
+SHORT = {"braking_zones": "Zones", "peak_g": "Peak G", "near_peak_g": "Near peak", "straights": "Straights",
+         "hairpins": "Hairpins"}
+NAMES = {"braking_zones": "Braking zones", "peak_g": "Peak G", "near_peak_g": "Near peak G",
+         "straights": "Straights", "hairpins": "Hairpins"}
 
 
 def fmt(k, v):
@@ -52,7 +52,7 @@ def change_rows(f0, f, key):
     for k in [key] + [k for k in SHORT if k != key]:
         if k == key or abs(f[k] - f0[k]) >= steer.units()[k] / 2:
             rows.append((SHORT[k], fmt(k, f0[k]), fmt(k, f[k]), k == key))
-    return rows + [("quality", f"{f0['quality']:.0f}", f"{f['quality']:.0f}", False)]
+    return rows + [("Quality", f"{f0['quality']:.0f}", f"{f['quality']:.0f}", False)]
 
 
 def changes(f0, f, key):
@@ -134,9 +134,9 @@ def open_file(path):
         return None, f"Couldn't open {Path(path).name}: {e}."
 
 
-CARS = {"FE": ("Formula E", "electric, 225 km/h", "up to ~2 G"),
+CARS = {"FE": ("Formula E", "Electric, 225 km/h", "Up to ~2 G"),
         "F1": ("Formula 1", "~300 km/h", "5-6 G in corners"),
-        "STOCK": ("Stock car", "petrol, ~220 km/h", "~1.8 G"),
+        "STOCK": ("Stock car", "Petrol, ~220 km/h", "~1.8 G"),
         "SD360": ("Cavallo 360", "Speed Dreams car, ~280 km/h", "~1.6 G")}
 
 
@@ -175,53 +175,64 @@ def choose_start(on_pick, car=None, ask=None):
     fig.text(0.015, 0.875, "Start from a circuit", fontsize=10, fontweight="bold", va="center")
     cols = 3 if len(names) <= 9 else 4 if len(names) <= 16 else 5 if len(names) <= 20 else 6
     rows = int(np.ceil(len(names) / cols))
-    gap, x0, y0, w_all, h_all = 0.008, 0.015, 0.31, 0.56, 0.545
+    gap, x0, y0, w_all, h_all = 0.008, 0.015, 0.31, 0.67, 0.545
     w, h = (w_all - gap * (cols - 1)) / cols, (h_all - gap * (rows - 1)) / rows
     spot = {}
     for k, name in enumerate(names):
         r, c = divmod(k, cols)
         a = fig.add_axes([x0 + c * (w + gap), y0 + h_all - (r + 1) * h - r * gap, w, h])
         view.style_card(a)
-        view.draw_track(a, steer.start_genome(name), 0, 0.1, 0.95, THEME["ink"], lw=1.4)
+        a.set_aspect("auto")  # equal by hand ...... the card keeps its size and the track fills it
+        half = 0.65 * (w * fig.get_figwidth()) / (h * fig.get_figheight())
+        a.set_xlim(-half, half)
         a.set_ylim(-0.66, 0.64)
+        line = tracks.centreline(steer.start_genome(name))
+        line = line - (line.max(axis=0) + line.min(axis=0)) / 2
+        span = np.ptp(line, axis=0)
+        line = line * min(1.7 * half / span[0], 0.98 / span[1]) + (0, 0.1)  # room for the name below
+        closed = np.vstack((line, line[:1]))
+        a.plot(closed[:, 0], closed[:, 1], color=THEME["ink"], lw=1.4, solid_capstyle="round")
         a.set_title(name, fontsize=8.5 if rows <= 3 else 7.5, y=0.0, pad=4, color=THEME["ink"])
         spot[a] = name
 
-    # make your own ...... two big cards and open saved under them
-    fig.text(0.595, 0.875, "Or make your own", fontsize=10, fontweight="bold", va="center")
-    cards = {}
-    for key, rect, head, lines in [
-        ("custom", [0.595, 0.475, 0.19, 0.38], "Custom track",
-         "Click 10 points to make a\nclosed polygon. It becomes a\nsmooth track you can start from."),
-        ("random", [0.795, 0.475, 0.19, 0.38], "Random track generator",
-         "A random 10-sided polygon,\nsmoothed into a valid track.\nRoll again until you like one.")]:
+    # make your own ...... three cards stacked in a narrow column .. a small sketch and a title each
+    fig.text(0.7, 0.875, "Or make your own", fontsize=10, fontweight="bold", va="center")
+    cards, owner = {}, {}
+    for key, rect, head in [("custom", [0.7, 0.655, 0.285, 0.2], "Custom track"),
+                            ("random", [0.7, 0.445, 0.285, 0.2], "Random track\ngenerator"),
+                            ("open", [0.7, 0.31, 0.285, 0.125], "Open a saved\ntrack...")]:
         a = fig.add_axes(rect)
         view.style_card(a)
         a.set_aspect("auto")
-        a.set_xlim(0, 100)
-        a.set_ylim(0, 100)
-        a.text(6, 22, head, fontsize=9.5, fontweight="bold", va="center")
-        a.text(6, 6, lines, fontsize=7.5, color=THEME["muted"], va="bottom", linespacing=1.4)
+        a.set_xlim(0, 1)
+        a.set_ylim(0, 1)
+        a.text(0.42, 0.5, head, fontsize=10, fontweight="bold", va="center", linespacing=1.3)
         cards[key] = a
-    t = np.arange(draw_window.N) * 2 * np.pi / draw_window.N
-    hand = np.column_stack((50 + 30 * np.cos(t) * [1, 1.1, .8, 1, 1.2, 1, .9, .7, 1, 1.1],
-                            66 + 25 * np.sin(t) * [1, .9, 1.2, 1, .8, 1, 1.1, 1, .9, 1]))
-    sketch(cards["custom"], hand[:7], closed_line=False, numbers=True)  # half drawn ....... 7 of 10 placed
-    rnd = draw_window.random_shape(np.random.default_rng(7))
-    sketch(cards["random"], (rnd - 50) * [0.8, 0.52] + [50, 64])
-    a = fig.add_axes([0.595, 0.31, 0.39, 0.145])
-    view.style_card(a)
-    a.set_aspect("auto")
-    a.set_xlim(0, 1)
-    a.set_ylim(0, 1)
-    a.text(0.025, 0.66, "Open a saved track...", fontsize=10.5, fontweight="bold", va="center")
-    note = a.text(0.025, 0.3, "A saved trail (.json or .pkl), or an exported\n_points.csv or _centreline.csv.",
-                  fontsize=7.5, color=THEME["muted"], va="center")
-    cards["open"] = a
+        # the sketch in its own square axes on the left ...... clicks on it count as the card
+        x, y, w, h = rect
+        sk = fig.add_axes([x + 0.006, y + 0.012, 0.106, h - 0.024])
+        sk.axis("off")
+        sk.set_xlim(0, 100)
+        sk.set_ylim(0, 100)
+        sk.set_aspect("equal", adjustable="box")
+        owner[sk] = a
+        if key == "custom":
+            t = np.arange(draw_window.N) * 2 * np.pi / draw_window.N
+            hand = np.column_stack((50 + 38 * np.cos(t) * [1, 1.1, .8, 1, 1.2, 1, .9, .7, 1, 1.1],
+                                    50 + 36 * np.sin(t) * [1, .9, 1.2, 1, .8, 1, 1.1, 1, .9, 1]))
+            sketch(sk, hand[:7], closed_line=False, numbers=True)  # half drawn ....... 7 of 10 placed
+        elif key == "random":
+            sketch(sk, draw_window.random_shape(np.random.default_rng(7)))
+        else:
+            sk.add_patch(Rectangle((22, 12), 56, 76, fc=THEME["white"], ec=THEME["muted"], lw=1.2))
+            for yy in (68, 54, 40):
+                sk.plot([32, 68], [yy, yy], color=THEME["line"], lw=2)
+
+    err = fig.text(0.985, 0.298, "", fontsize=7.5, ha="right", va="top")  # why a file didnt open
 
     # cars ...... four cards ... the chosen one filled green
     fig.text(0.015, 0.255, "Car", fontsize=10, fontweight="bold", va="center")
-    fig.text(0.06, 0.255, "drives every lap and sets what the numbers mean", fontsize=8, color=THEME["muted"],
+    fig.text(0.06, 0.255, "Drives every lap and sets what the numbers mean", fontsize=8, color=THEME["muted"],
              va="center")
     cars = {}
     cw = (0.97 - 3 * 0.012) / 4
@@ -245,7 +256,7 @@ def choose_start(on_pick, car=None, ask=None):
             a.text(0.07, 0.72, name, fontsize=12, fontweight="bold", color=ink, va="center")
             a.text(0.07, 0.42, line1, fontsize=8, color=soft, va="center")
             a.text(0.07, 0.24, line2, fontsize=8, color=soft, va="center")
-            a.text(0.93, 0.72, "selected" if on else "select", fontsize=7.5, color=soft, va="center", ha="right",
+            a.text(0.93, 0.72, "Selected" if on else "Select", fontsize=7.5, color=soft, va="center", ha="right",
                    fontweight="bold" if on else "normal")
             circle_x, circle_y = 0.93, 0.24
             a.plot([circle_x], [circle_y], "o", ms=11, mfc=THEME["white"] if on else "none",
@@ -259,8 +270,7 @@ def choose_start(on_pick, car=None, ask=None):
             return
         got, why = open_file(path)
         if got is None:
-            note.set_text(textwrap.fill(textwrap.shorten(why, 120, placeholder=" ..."), 60))
-            note.set_color(THEME["ink"])
+            err.set_text(textwrap.fill(textwrap.shorten(why, 140, placeholder=" ..."), 48))
             return fig.canvas.draw_idle()
         on_pick(got[0], sel["car"], got[1])
 
@@ -275,7 +285,7 @@ def choose_start(on_pick, car=None, ask=None):
             pass
 
     def click(event):
-        a = event.inaxes
+        a = owner.get(event.inaxes, event.inaxes)
         if a in spot:
             on_pick(spot[a], sel["car"])
         elif a in cars:
@@ -292,15 +302,15 @@ def choose_start(on_pick, car=None, ask=None):
     clickable = set(spot) | set(cards.values())
 
     def hover(event):
-        a = event.inaxes if (event.inaxes in clickable or event.inaxes in cars) else None
+        a = owner.get(event.inaxes, event.inaxes)
+        a = a if (a in clickable or a in cars) else None
         if a is hot["ax"]:
             return
         was, hot["ax"] = hot["ax"], a
         for b in (was, a):
             if b in clickable:
                 view.style_card(b, face=THEME["green2"] if b is a else None, edge=THEME["green"] if b is a else None)
-                if b not in spot:
-                    b.set_aspect("auto")
+                b.set_aspect("auto")
         if was in cars or a in cars:
             paint_cars()
         cursor(fig, a is not None)
@@ -329,7 +339,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
     s = {"trail": trail, "genome": trail[-1]["genome"].copy(), "grab": None,
          "explore": None, "view": None, "picks": [], "page": 0, "tone": "info", "hot": None, "hot_pt": None,
          "msg": (f"Opened {name}: {len(trail)} step{'s' if len(trail) > 1 else ''}." if opened
-                 else f"started from {name}.")
+                 else f"Started from {name}.")
          + (f" {why}, so the trail stops before it." if why else "")}
 
     fig = plt.figure(figsize=(15, 9), facecolor=THEME["white2"])
@@ -387,7 +397,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
                           color=THEME["green"] if last else THEME["muted"], fontweight="bold" if last else "normal")
             if k:
                 trail_ax.text(k - 0.5, 0.05, ">", ha="center", va="center", fontsize=8, color=THEME["muted"])
-        trail_ax.text(0.995, 0.92, "steps (click one to go back)", transform=trail_ax.transAxes, fontsize=7.5,
+        trail_ax.text(0.995, 0.92, "Steps (click one to go back)", transform=trail_ax.transAxes, fontsize=7.5,
                       color=THEME["muted"], ha="right", va="top")
 
     def draw_main():
@@ -402,7 +412,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         ax.set_xlim(c[:, 0].min() - 0.1 * span, c[:, 0].max() + 0.1 * span)
         ax.set_ylim(c[:, 1].min() - 0.2 * span, c[:, 1].max() + 0.14 * span)  # room for the title and legend
         ax.text(0.02, 0.975, "Track", transform=ax.transAxes, fontsize=9, fontweight="bold", va="top")
-        ax.text(0.98, 0.975, "drag the green points to edit; checked as you drag", transform=ax.transAxes,
+        ax.text(0.98, 0.975, "Drag the green points to edit. Checked as you drag.", transform=ax.transAxes,
                 fontsize=7.5,
                 color=THEME["muted"], va="top", ha="right")
 
@@ -435,7 +445,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         status.set_aspect("auto")
         status.set_xlim(0, 1)
         status.set_ylim(0, 1)
-        prefix = {"bad": "error: ", "warn": "note: "}.get(s["tone"], "")
+        prefix = {"bad": "Error: ", "warn": "Note: "}.get(s["tone"], "")
         text = textwrap.shorten(prefix + " ".join(s["msg"].split()), 175, placeholder=" ...")
         status.text(0.01, 0.5, text, fontsize=8.5, va="center",
                     color=THEME["green"] if s["tone"] == "good" else THEME["ink"],
@@ -464,23 +474,23 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
                 t.set_xlim(-0.58, 0.58)
                 t.set_ylim(-0.58, 0.58)
                 t.set_aspect("equal", adjustable="box")
-                a.text(0.40, 0.88, f"option {first + k + 1}", fontsize=8.5, fontweight="bold", va="top")
+                a.text(0.40, 0.88, f"Option {first + k + 1}", fontsize=8.5, fontweight="bold", va="top")
                 y = 0.7
                 for label, before, after, main in change_rows(now()["feel"], p["feel"], s["view"][0])[:7]:
-                    col = THEME["green"] if main else THEME["ink"] if label != "quality" else THEME["muted"]
+                    col = THEME["green"] if main else THEME["ink"] if label != "Quality" else THEME["muted"]
                     a.text(0.40, y, label, fontsize=7.5, color=col, va="center")
                     a.text(0.97, y, f"{before} > {after}", fontsize=7.5, color=col, va="center", ha="right",
                            fontweight="bold" if main else "normal")
                     y -= 0.105
             elif k == 0:
-                a.text(0.5, 0.5, "explore, then pick\na direction", fontsize=8, color=THEME["muted"],
+                a.text(0.5, 0.5, "Explore, then pick\na direction", fontsize=8, color=THEME["muted"],
                        ha="center", va="center")
         if s["picks"]:
             key, sign = s["view"]
             pages = (len(s["picks"]) - 1) // steer.N_PICKS + 1
             opt_t.set_text(f"Options: {steer.WORDS[key][0 if sign > 0 else 1]}   "
                            f"({first + 1}-{first + len(shown)} of {len(s['picks'])}, least change elsewhere first)")
-            opt_n.set_text(f"page {s['page'] + 1}/{pages}")
+            opt_n.set_text(f"Page {s['page'] + 1}/{pages}")
         else:
             opt_t.set_text("Options")
             opt_n.set_text("")
@@ -521,7 +531,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         if st is not None:
             prog.barh(0.5, 1.0 if st["done"] else min((time.perf_counter() - st["t0"]) / budget_s, 1.0),
                       height=1, color=THEME["green"])
-        head_r.set_text(f"{simulate.CARS[config.CAR]['name']}  |  step {len(s['trail'])}: {now()['how']}")
+        head_r.set_text(f"{simulate.CARS[config.CAR]['name']}  |  Step {len(s['trail'])}: {now()['how']}")
 
     def redraw():
         draw_trail()
@@ -606,10 +616,10 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
                 return redraw()
             s["view"], s["picks"], s["page"] = (key, sign), steer.options(st, key, sign, k=None), 0
             if not s["picks"]:
-                say(f"Nothing found yet for {word}; still exploring." if not st["done"] else
-                    f"Nothing moved that way ({word}). Try another button, edit, or explore again.", "warn")
+                say(f"Nothing found yet for \u201c{word}\u201d; still exploring." if not st["done"] else
+                    f"Nothing moved that way (\u201c{word}\u201d). Try another button, edit, or explore again.", "warn")
             else:
-                say(f"{len(s['picks'])} options for {word}. Click one to take it, or use < > to see more.")
+                say(f"{len(s['picks'])} options for \u201c{word}\u201d. Click one to take it, or use < > to see more.")
             redraw()
         return pressed
 
@@ -789,7 +799,7 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         redraw()
 
     # the steering column ...... Explore at the top then a caption and a more and a less button per axis
-    fig.text(0.68, 0.772, "steer", fontsize=9, fontweight="bold", va="center")
+    fig.text(0.68, 0.772, "Steer", fontsize=9, fontweight="bold", va="center")
     go = make_button(fig, [0.68, 0.712, 0.305, 0.05], "", size=9.5)
     paint(go, THEME["green"], THEME["white"], THEME["green"])
     go.label.set_fontweight("bold")

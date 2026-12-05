@@ -81,16 +81,16 @@ def draw_marks(ax, line, f, legend=True):
     for k, (a, b) in enumerate(m["straights"]):
         idx = np.arange(a, b + 1 if b >= a else b + n + 1) % n  # eg 790 to 20 wraps over the start line
         drawn += ax.plot(line[idx, 0], line[idx, 1], color=THEME["green2"], lw=11, solid_capstyle="round",
-                         zorder=1, label="flat out" if k == 0 else None)
+                         zorder=1, label="Flat out" if k == 0 else None)
     if m["brake"]:
         drawn.append(ax.scatter(line[m["brake"], 0], line[m["brake"], 1], s=28, color=THEME["ink"], zorder=4,
-                                label=f"braking ({len(m['brake'])})"))
+                                label=f"Braking ({len(m['brake'])})"))
     if m["hairpins"]:
         drawn.append(ax.scatter(line[m["hairpins"], 0], line[m["hairpins"], 1], s=90, marker="v",
                                 color=THEME["white"], ec=THEME["ink"], lw=1.2, zorder=4,
-                                label=f"hairpin ({len(m['hairpins'])})"))
+                                label=f"Hairpin ({len(m['hairpins'])})"))
     drawn.append(ax.scatter(*line[m["peak_g"]], s=170, marker="*", color=THEME["green"], ec=THEME["white"], lw=0.6,
-                            zorder=5, label=f"hardest corner ({f['peak_g']:.2f} G)"))
+                            zorder=5, label=f"Hardest corner ({f['peak_g']:.2f} G)"))
     named = [a for a in drawn if not a.get_label().startswith("_")]
     if legend:
         ax.legend(handles=named, fontsize=7.5, loc="lower center", ncol=len(named), frameon=False,
@@ -117,16 +117,16 @@ def feel_lines(f):
 
 def feel_rows(f):
     # the stats card ...... label value key ..... key names the steerable axis or None ...... None rows split groups
-    return [("lap time", f"{f['lap_time_s']:.2f} s", None),
-            ("avg speed", f"{f['avg_kmh']:.0f} km/h", None),
-            ("flow", f"{f['flow']:.0%}", None),
+    return [("Lap time", f"{f['lap_time_s']:.2f} s", None),
+            ("Avg speed", f"{f['avg_kmh']:.0f} km/h", None),
+            ("Flow", f"{f['flow']:.0%}", None),
             None,
-            ("braking zones", f"{f['braking_zones']}", "braking_zones"),
-            ("peak G", f"{f['peak_g']:.2f}", "peak_g"),
-            ("near peak G", f"{f['near_peak_g']:.1%}", "near_peak_g"),
-            ("straights", f"{f['straights']}", "straights"),
-            ("hairpins", f"{f['hairpins']}", "hairpins"),
+            ("Braking zones", f"{f['braking_zones']}", "braking_zones"),
+            ("Peak G", f"{f['peak_g']:.2f}", "peak_g"),
+            ("Near peak G", f"{f['near_peak_g']:.1%}", "near_peak_g"),
+            ("Straights", f"{f['straights']}", "straights"),
+            ("Hairpins", f"{f['hairpins']}", "hairpins"),
             None,
-            ("corner G", f"{f['corner_g_mean']:.2f}", None),
-            ("handedness", f"{f['handed']:.0%}", None),
-            ("quality", f"{f['quality']:.1f}", None)]
+            ("Corner G", f"{f['corner_g_mean']:.2f}", None),
+            ("Handedness", f"{f['handed']:.0%}", None),
+            ("Quality", f"{f['quality']:.1f}", None)]

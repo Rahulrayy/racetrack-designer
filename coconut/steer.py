@@ -21,9 +21,9 @@ from coconut import config, feel, real_tracks, simulate, tracks, validity
 CIRCLE = "Circle"
 N_PICKS = 4
 MAX_STEP = 0.15  # mutation size never grows past 15% of the tracks size
-WORDS = {"braking_zones": ("more braking zones", "fewer braking zones"), "peak_g": ("more G", "less G"),
-         "near_peak_g": ("more at the limit", "less at the limit"),
-         "straights": ("more straights", "fewer straights"), "hairpins": ("more hairpins", "fewer hairpins")}
+WORDS = {"braking_zones": ("More braking zones", "Fewer braking zones"), "peak_g": ("More G", "Less G"),
+         "near_peak_g": ("More at the limit", "Less at the limit"),
+         "straights": ("More straights", "Fewer straights"), "hairpins": ("More hairpins", "Fewer hairpins")}
 
 
 # --- laps ---
