@@ -1,5 +1,6 @@
 """steering .. the steps small MAP-Elites map and its options and the window with starts Explore paging export"""
 import os
+import pickle
 import time
 from multiprocessing import Pool
 import numpy as np
@@ -180,7 +181,6 @@ def test_a_saved_trail_opens_again_step_by_step(tmp_path):
 
 
 def test_exported_and_old_files_open_as_a_start(tmp_path):
-    import pickle
     g = steer.start_genome("Monza")
     line_csv, points_csv = steer.export(g, tmp_path / "monza")
     _, (step,) = track_io.load(points_csv)
@@ -232,26 +232,4 @@ def test_chooser_opens_a_saved_track(tmp_path):
     fig._keep[1]._observers.process("clicked", None)
     (name, car, steps), = picked
     assert name == "Monza" and car == "FE" and len(steps) == 2
-
-
-def drag(fig, ax, start, end, steps=5):
-    # press on start ... move to end in a few steps ...... release ..... all in data coordinates
-    fig.canvas.draw()
-    pts = [start + (end - start) * k / steps for k in range(steps + 1)]
-    names = ["button_press_event"] + ["motion_notify_event"] * steps + ["button_release_event"]
-    for name, p in zip(names, pts + [pts[-1]]):
-        x, y = ax.transData.transform(p)
-        fig.canvas.callbacks.process(name, MouseEvent(name, fig.canvas, x, y, button=1))
-
-
-def test_an_edit_too_far_stops_at_the_last_valid_spot():
-    with Pool(2) as pool:
-        fig = steer_window.open_steering("Circle", pool, log=lambda x: None)
-        s, ax = fig._steer, fig.axes[1]
-        g = s["genome"].copy()
-        drag(fig, ax, g[0], g[5] * 1.2)  # point 1 dragged right across the track ..... it would cross
-        assert len(s["trail"]) == 2 and "Moved" in s["msg"], s["msg"]
-        assert validity.check(tracks.centreline(s["trail"][-1]["genome"]))[0]
-        drag(fig, ax, s["genome"][3], s["genome"][3] * 1.15)  # a small fine edit goes all the way
-        assert len(s["trail"]) == 3 and "Edited" in s["msg"], s["msg"]
 

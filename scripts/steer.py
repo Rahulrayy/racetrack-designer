@@ -24,7 +24,8 @@ def main():
     parser.add_argument("--start", help=f"start track: {', '.join(steer.starts())}")
     parser.add_argument("--car", choices=list(simulate.CARS), default=config.CAR,
                         help="FE = Formula E (default), F1 = Formula 1, STOCK = stock car, SD360 = Speed Dreams' car")
-    parser.add_argument("--open", help="a saved trail (.json/.pkl) or track (_points.csv/_centreline.csv) to start from")
+    parser.add_argument("--open",
+                        help="a saved trail (.json/.pkl) or track (_points.csv/_centreline.csv) to start from")
     parser.add_argument("--seconds", type=int, default=steer_window.BUDGET_S,
                         help="seconds of exploring per Explore click")
     args = parser.parse_args()
@@ -46,7 +47,11 @@ def main():
         assert name in steer.starts(), f"no start called {args.start}: pick from {', '.join(steer.starts())}"
         begin(name, args.car)
     else:
-        chooser = steer_window.choose_start(lambda name, car, steps=None: (begin(name, car, steps), plt.close(chooser)), car=args.car)
+        def picked(name, car, steps=None):
+            begin(name, car, steps)
+            plt.close(chooser)
+
+        chooser = steer_window.choose_start(picked, car=args.car)
     plt.show()
     for p in pools:
         p.terminate()
