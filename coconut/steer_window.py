@@ -272,10 +272,18 @@ def choose_start(on_pick, car=None, ask=None):
         if got is None:
             err.set_text(textwrap.fill(textwrap.shorten(why, 140, placeholder=" ..."), 48))
             return fig.canvas.draw_idle()
+        shut_drawing()
         on_pick(got[0], sel["car"], got[1])
+
+    def shut_drawing():
+        # a drawing window left open would start a second steering window ...... and could switch the car under it
+        if getattr(fig, "_drawing", None) is not None:
+            plt.close(fig._drawing)
+            fig._drawing = None
 
     def make_own(mode):
         name = "Custom" if mode == "draw" else "Random"
+        shut_drawing()  # one drawing window at a time
         fig._drawing = draw_window.open_draw(
             lambda g: on_pick(name, sel["car"], [{"how": name, "genome": g}]), car=lambda: sel["car"], mode=mode)
         maximise(fig._drawing)
@@ -287,6 +295,7 @@ def choose_start(on_pick, car=None, ask=None):
     def click(event):
         a = owner.get(event.inaxes, event.inaxes)
         if a in spot:
+            shut_drawing()
             on_pick(spot[a], sel["car"])
         elif a in cars:
             sel["car"] = cars[a]

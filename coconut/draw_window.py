@@ -71,9 +71,10 @@ TEXT = {
 }
 
 
-def open_draw(on_done, car=None, log=print, mode="draw", rng=None):
+def open_draw(on_done, car=None, log=print, mode="draw", rng=None, back="Back to start screen"):
     # on_done gets the genome .. 10 points scaled to 4 km ...... car is a function giving the car to drive it with
     # mode draw starts empty .... random starts from a random polygon ...... rng for tests
+    # back labels the button that closes the window ..... Close when no start screen is behind it
     view.use_font()
     rng = rng or np.random.default_rng()
     s = {"pts": [list(p) for p in random_shape(rng)] if mode == "random" else [], "grab": None, "genome": None,
@@ -233,7 +234,7 @@ def open_draw(on_done, car=None, log=print, mode="draw", rng=None):
     undo_b = make([0.64, 0.235, 0.112, 0.05], "Undo point")
     random_b = make([0.7565, 0.235, 0.112, 0.05], "Random")
     clear_b = make([0.873, 0.235, 0.112, 0.05], "Clear")
-    back_b = make([0.64, 0.17, 0.345, 0.05], "Back to start screen")
+    back_b = make([0.64, 0.17, 0.345, 0.05], back)
     done_b.on_clicked(done)
     undo_b.on_clicked(undo)
     random_b.on_clicked(shuffle)

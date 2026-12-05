@@ -6,6 +6,7 @@ from multiprocessing import Pool
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from matplotlib.backend_bases import MouseEvent
 from coconut import draw_window, steer, steer_window, track_io, validity, tracks
 
@@ -291,6 +292,28 @@ def test_chooser_opens_the_drawing_window_and_starts_from_it():
     assert name == "Random" and car == "STOCK" and steps[0]["how"] == "Random"
     click(fig, *fig._cards["custom"].transAxes.transform((0.5, 0.5)))
     assert fig._drawing._draw["pts"] == []
+
+
+def test_picking_a_circuit_closes_an_open_drawing_window():
+    picked = []
+    fig = steer_window.choose_start(lambda *a: picked.append(a))
+    fig.canvas.draw()
+    click(fig, *fig._cards["custom"].transAxes.transform((0.5, 0.5)))
+    first = fig._drawing
+    click(fig, *fig._cards["random"].transAxes.transform((0.5, 0.5)))
+    shown = lambda f: any(plt.figure(n) is f for n in plt.get_fignums())  # numbers get reused .. so by figure
+    assert not shown(first)  # one drawing window at a time
+    drawing = fig._drawing
+    monza = next(a for a in fig.axes if a.get_title() == "Monza")
+    click(fig, *monza.transAxes.transform((0.5, 0.5)))
+    assert picked[0][0] == "Monza" and not shown(drawing)
+
+
+def test_the_drawing_windows_back_button_says_close_without_a_start_screen():
+    fig = draw_window.open_draw(lambda g: None, back="Close")
+    assert any(b.label.get_text() == "Close" for b in fig._keep)
+    fig = draw_window.open_draw(lambda g: None)
+    assert any(b.label.get_text() == "Back to start screen" for b in fig._keep)
 
 
 def test_steering_starts_from_a_drawn_track():

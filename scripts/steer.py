@@ -49,7 +49,8 @@ def main():
     elif args.draw or args.random:
         name = "Random" if args.random else "Custom"
         drawing = steer_window.draw_window.open_draw(lambda g: begin(name, args.car, [{"how": name, "genome": g}]),
-                                                     car=lambda: args.car, mode="random" if args.random else "draw")
+                                                     car=lambda: args.car, mode="random" if args.random else "draw",
+                                                     back="Close")  # no start screen behind it
         steer_window.maximise(drawing)
     elif args.start:
         name = args.start if args.start.lower() == "circle" else real_tracks.proper_name(args.start)
