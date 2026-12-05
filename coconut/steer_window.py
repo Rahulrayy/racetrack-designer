@@ -24,7 +24,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button, RadioButtons
-from coconut import config, simulate, speed_dreams, steer, track_io, tracks, view
+from coconut import config, simulate, speed_dreams, steer, track_io, tracks, validity, view
 from coconut.view import THEME
 
 BUDGET_S = 20
@@ -95,6 +95,29 @@ CAR_LABELS = {"FE": "Formula E  (225 km/h, up to ~2 G)", "F1": "Formula 1  (~300
               "SD360": "Speed Dreams Cavallo 360  (~280 km/h, ~1.6 G)"}
 
 
+def shape_check(genome):
+    # the 10 points as dragged ... not yet 4 km -> ok and why and the problem spots in the same coordinates
+    # as the points so the window can ring them
+    g = tracks.normalise(genome)
+    line = tracks.centreline(g)
+    ok, why, where = validity.explain(line)
+    m = genome.mean(axis=0)
+    k = np.linalg.norm(g) / max(np.linalg.norm(genome - m), 1e-9)  # normalise scaled by k around the middle
+    return ok, why, (line[where] / k + m) if where else np.empty((0, 2))
+
+
+def furthest_valid(genome, i, start, steps=8):
+    # point i moved from start to where it is now ...... the share of the way it can go and stay valid
+    # 1 all the way .. 0 not at all ...... a binary search along the drag
+    end, lo, hi = genome[i].copy(), 0.0, 1.0
+    g = genome.copy()
+    for _ in range(steps):
+        mid = (lo + hi) / 2
+        g[i] = start + (end - start) * mid
+        lo, hi = (mid, hi) if shape_check(g)[0] else (lo, mid)
+    return lo
+
+
 def drive_steps(steps):
     # loaded steps -> a trail driven with the car in use ...... stops at the first step that doesnt drive
     trail = []
@@ -129,7 +152,7 @@ def choose_start(on_pick, car=None, ask=None):
     fig.text(0.015, 0.91, "pick a car, then click a starting track. circuits are fitted to 10 points and 4 km.",
              fontsize=9, color=THEME["muted"], va="center")
     keys = list(CAR_LABELS)
-    fig.text(0.015, 0.16, "Car Select", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
+    fig.text(0.015, 0.16, "Car", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
     pick = RadioButtons(fig.add_axes([0.015, 0.01, 0.22, 0.14], frameon=False), [CAR_LABELS[k] for k in keys],
                         active=keys.index(car or config.CAR), activecolor=THEME["green"])
     for t in pick.labels:
@@ -269,11 +292,13 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         s["line"] = view.draw_road(ax, c)
         view.draw_marks(ax, c, now()["feel"])
         s["dots"] = ax.scatter(*s["genome"].T, s=60, color=THEME["green"], ec=THEME["white"], lw=1.2, zorder=8)
+        s["ring"] = ax.scatter([], [], s=520, facecolor="none", edgecolor=THEME["ink"], lw=1.6, zorder=9)
         span = np.ptp(c, axis=0).max()
         ax.set_xlim(c[:, 0].min() - 0.1 * span, c[:, 0].max() + 0.1 * span)
         ax.set_ylim(c[:, 1].min() - 0.2 * span, c[:, 1].max() + 0.14 * span)  # room for the title and legend
         ax.text(0.02, 0.975, "Track", transform=ax.transAxes, fontsize=9, fontweight="bold", va="top")
-        ax.text(0.98, 0.975, "drag the green points to edit", transform=ax.transAxes, fontsize=7.5,
+        ax.text(0.98, 0.975, "drag the green points to edit; checked as you drag", transform=ax.transAxes,
+                fontsize=7.5,
                 color=THEME["muted"], va="top", ha="right")
 
     def draw_info():
@@ -550,26 +575,47 @@ def open_steering(name, pool, budget_s=BUDGET_S, save_dir=None, log=print, steps
         pts = steer.spline(s["genome"])
         closed = np.vstack((pts, pts[:1]))
         s["line"].set_data(closed[:, 0], closed[:, 1])
-        s["line"].set_color(THEME["muted"])
         s["dots"].set_offsets(s["genome"])
+        t = time.perf_counter()
+        if t - s.get("checked", 0) > 0.06:  # the check takes ~10-20 ms .. not on every mouse move
+            s["checked"] = t
+            ok, why, spots = shape_check(s["genome"])
+            s["line"].set_color(THEME["ink"] if ok else THEME["muted"])
+            s["line"].set_linestyle("-" if ok else (0, (4, 3)))
+            s["ring"].set_offsets(spots)
+            say("Valid here. Release to re-drive it." if ok else
+                f"Not valid here: {why} (ringed). Release and the point stops at the last valid spot.",
+                "info" if ok else "warn")
+            draw_status()
         fig.canvas.draw_idle()
 
     def release(event):
         if s["grab"] is None:
             return
-        s["grab"] = None
+        i, s["grab"] = s["grab"], None
+        s["ring"].set_offsets(np.empty((0, 2)))
         if np.allclose(s["genome"], now()["genome"]):  # a click on a point with no drag
             return
-        g = tracks.normalise(s["genome"])
         t = time.perf_counter()
-        f, why = steer.drive(g)
-        if f is None:
+        start = now()["genome"]
+        ok, why, _ = shape_check(s["genome"])
+        part = 1.0 if ok else furthest_valid(s["genome"], i, start[i])
+        if part < 0.05:
             s["genome"] = now()["genome"].copy()
             say(f"That edit doesn't work ({why}), put back.", "bad")
+            return redraw()
+        s["genome"][i] = start[i] + (s["genome"][i] - start[i]) * part
+        g = tracks.normalise(s["genome"])
+        f, drove = steer.drive(g)
+        if f is None:
+            s["genome"] = now()["genome"].copy()
+            say(f"That edit doesn't work ({drove}), put back.", "bad")
         else:
             took = time.perf_counter() - t
             take(g, f, "edit")
-            say(f"Edited and re-driven in {took:.1f} s. Click Explore to find options from here.", "good")
+            say((f"Edited and re-driven in {took:.1f} s." if ok else
+                 f"Moved {part:.0%} of the way: further was not valid ({why}). Re-driven in {took:.1f} s.")
+                + " Click Explore to find options from here.", "good" if ok else "warn")
         redraw()
 
     def where():

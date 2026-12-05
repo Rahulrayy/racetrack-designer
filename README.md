@@ -12,6 +12,7 @@ way, least change elsewhere first. You pick one and carry on.
 python scripts/steer.py                  # pick a car and a start (a circle or one of 20 circuits)
 python scripts/steer.py --start Monza    # or go straight in, with Formula E
 python scripts/steer.py --start Monza --car F1   # straight in with another car (FE, F1, STOCK or SD360)
+python scripts/steer.py --open data/steer/monza_20261203_164500.json   # carry on from a saved trail
 ```
 
 Four cars, picked under the start grid (the car stays the same for the session). Formula E (the default)
@@ -22,8 +23,10 @@ only finds small changes with it. The Speed Dreams Cavallo 360 is the supercar y
 Dreams, converted for our simulator (`scripts/convert_sd_car.py`): about 280 km/h and 1.6 G. Each car has
 its own peak-G bins, measured on the same 300 random tracks; see `cars/README.md` for where they come from.
 
-1. **Edit (optional).** Drag an orange control point. The track is rescaled to 4 km, checked and
-   re-driven in about a second; an edit that breaks it is put back.
+1. **Edit (optional).** Drag a green control point. The shape is checked as you drag: a dashed line and a
+   ring mark where it stops being valid (crossing itself, a corner under 10 m radius, or two parts of the
+   track under 15 m apart). On release the track is rescaled to 4 km and re-driven in about a second; an edit
+   dragged too far stops at the last valid spot instead.
 2. **Explore.** Nothing runs until you click it. It drives about 160 variations in 40 s, keeping the
    best track of each style it finds; the ten buttons show how many moved their way, e.g. "more G (45)".
 3. **Choose.** Click a button to see its options four at a time (< > for the rest), each with what
@@ -36,6 +39,19 @@ its own peak-G bins, measured on the same 300 random tracks; see `cars/README.md
 The five axes are braking zones, peak cornering G, share of the lap near peak G, flat-out straights
 and hairpins. Each track is also drawn with where its feel comes from: braking points, the hardest
 corner, flat-out straights and hairpins.
+
+## Saving and opening tracks
+
+**Save trail** writes `data/steer/<start>_<time>.json` (every step's 10 control points, the car and the date;
+plain text) and a picture of the window. **Open saved track...** on the start screen, or **Open...** in the
+steering window, brings back any of these as a starting point:
+
+- a saved trail (`.json`, or `.pkl` from older versions): every step comes back on the trail
+- an exported track's `_points.csv` (its 10 control points)
+- any centreline CSV with x and y per row, such as an exported `_centreline.csv` or a TUM racetrack-database
+  track: it is fitted to 10 points the way the real circuits are
+
+The feel numbers depend on the car, so every opened step is driven again with the car you are using.
 
 ## Driving a track in Speed Dreams
 

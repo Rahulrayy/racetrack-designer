@@ -18,9 +18,13 @@ LAP_START_STRAIGHT_M = 200.0
 ANGLE_JITTER = 0.25           # share of the angle spacing
 RADIUS_SIGMA = 0.22
 
-# validity
-MIN_CORNER_RADIUS_M = 15.0
-CLEARANCE_MARGIN_M = 5.0
+# validity ...... the hard limits for a 12 m wide track are a 6 m radius ... tighter and the inside edge folds
+# over itself .. and 12 m between sections ...... closer and the edges touch ... these keep a margin over both
+# 10 m is a tight street-circuit hairpin with the inside edge on a 4 m radius ...... the hand-made bad tracks
+# still fail at 7.5 m and 14 m ........ was 15 m and 5 m until 3 Dec which threw out many fine edits
+MIN_CORNER_RADIUS_M = 10.0
+CLEARANCE_MARGIN_M = 3.0      # sections at least 12 + 3 = 15 m apart ...... under 2 x the min radius so a
+                              # hairpins legs can sit side by side
 
 # mutation
 MUTATION_STEP = 0.05          # share of the bounding box ..... exploring grows it when no new style turns up

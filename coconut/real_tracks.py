@@ -45,7 +45,7 @@ def even_points(line, n):
 def fit_genome(line, n=config.N_CONTROL_POINTS, offsets=120):
     # n control points for a closed line ...... try evenly spaced points at several offsets
     # and keep the closest fit that passes the validity checks ... None if none do
-    # at 10 points the closest fit often has a kink tighter than 15 m so a looser one wins
+    # at 10 points the closest fit often has a kink tighter than the min corner radius so a looser one wins
     best, best_err = None, np.inf
     for k in range(offsets):
         genome = even_points(np.roll(line, -k * len(line) // (offsets * n), axis=0), n)
