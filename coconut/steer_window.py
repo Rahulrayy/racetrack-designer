@@ -25,8 +25,8 @@ from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-from matplotlib.widgets import Button, RadioButtons
-from coconut import config, simulate, speed_dreams, steer, track_io, tracks, validity, view
+from matplotlib.widgets import Button
+from coconut import config, draw_window, simulate, speed_dreams, steer, track_io, tracks, validity, view
 from coconut.view import THEME
 
 BUDGET_S = 20
@@ -92,11 +92,6 @@ def title(fig, text):
         pass
 
 
-CAR_LABELS = {"FE": "Formula E  (225 km/h, up to ~2 G)", "F1": "Formula 1  (~300 km/h, 5-6 G)",
-              "STOCK": "Stock car  (petrol, ~220 km/h, ~1.8 G)",
-              "SD360": "Speed Dreams Cavallo 360  (~280 km/h, ~1.6 G)"}
-
-
 def shape_check(genome):
     # the 10 points as dragged ... not yet 4 km -> ok and why and the problem spots in the same coordinates
     # as the points so the window can ring them
@@ -139,76 +134,184 @@ def open_file(path):
         return None, f"Couldn't open {Path(path).name}: {e}."
 
 
+CARS = {"FE": ("Formula E", "electric, 225 km/h", "up to ~2 G"),
+        "F1": ("Formula 1", "~300 km/h", "5-6 G in corners"),
+        "STOCK": ("Stock car", "petrol, ~220 km/h", "~1.8 G"),
+        "SD360": ("Cavallo 360", "Speed Dreams car, ~280 km/h", "~1.6 G")}
+
+
+def sketch(a, points, closed_line=True, numbers=False):
+    # a 10 sided polygon dashed with its smooth track over it ...... for the custom and random cards
+    p = np.asarray(points, float)
+    poly = np.vstack((p, p[:1]))
+    a.plot(poly[:, 0], poly[:, 1], color=THEME["muted"], lw=1, ls=(0, (3, 3)), zorder=1)
+    if closed_line:
+        line, _ = tracks.dense_spline(p)
+        a.plot(line[:, 0], line[:, 1], color=THEME["ink"], lw=1.8, zorder=2)
+    a.scatter(p[:, 0], p[:, 1], s=70 if numbers else 30, color=THEME["green"], ec=THEME["white"], lw=1, zorder=3)
+    if numbers:
+        for k, (x, y) in enumerate(p):
+            a.text(x, y, str(k + 1), fontsize=6, color=THEME["white"], ha="center", va="center", zorder=4)
+
+
 def choose_start(on_pick, car=None, ask=None):
-    # a grid of everything you can start from and the car to drive it with ..... clicking a track calls
-    # on_pick with the name and the car .... eg Monza and F1 .... Open saved track calls it with the files name
-    # the car and its steps ...... ask picks the file .. a file dialog unless a test passes its own
+    # the start screen .... a grid of circuits on the left .. make your own on the right ...... the car below
+    # clicking a circuit calls on_pick with the name and the car .... eg Monza and F1
+    # Custom track and Random track generator open the drawing window ...... it calls on_pick with Custom or
+    # Random the car and one step ..... Open a saved track calls it with the files name the car and its steps
+    # ask picks the file .. a file dialog unless a test passes its own
     view.use_font()
     names = steer.starts()
-    cols = 7
-    rows = int(np.ceil(len(names) / cols))
-    fig, axs = plt.subplots(rows, cols, figsize=(15, 2.2 * rows + 2.2), facecolor=THEME["white2"])
-    fig.subplots_adjust(left=0.015, right=0.985, top=0.87, bottom=0.2, wspace=0.08, hspace=0.12)
+    fig = plt.figure(figsize=(15, 9), facecolor=THEME["white2"])
     title(fig, "Racetrack Co-designer")
-    fig.text(0.015, 0.95, "Racetrack Co-designer", fontsize=13, fontweight="bold", color=THEME["green"], va="center")
-    fig.text(0.015, 0.91, "pick a car, then click a starting track. circuits are fitted to 10 points and 4 km.",
-             fontsize=9, color=THEME["muted"], va="center")
-    keys = list(CAR_LABELS)
-    fig.text(0.015, 0.16, "Car", fontsize=9, fontweight="bold", color=THEME["ink"], va="center")
-    pick = RadioButtons(fig.add_axes([0.015, 0.01, 0.22, 0.14], frameon=False), [CAR_LABELS[k] for k in keys],
-                        active=keys.index(car or config.CAR), activecolor=THEME["green"])
-    for t in pick.labels:
-        t.set_fontsize(9)
-    chosen = lambda: keys[[CAR_LABELS[k] for k in keys].index(pick.value_selected)]
-    open_b = make_button(fig, [0.78, 0.09, 0.205, 0.05], "Open saved track...", size=9)
-    paint(open_b, THEME["green"], THEME["white"], THEME["green"])
-    open_b.label.set_fontweight("bold")
-    note = fig.text(0.985, 0.075, "a saved trail (.json/.pkl), or an exported\n_points.csv or _centreline.csv",
-                    fontsize=7.5, color=THEME["muted"], ha="right", va="top")
+    fig.text(0.015, 0.955, "Racetrack Co-designer", fontsize=13, fontweight="bold", color=THEME["green"],
+             va="center")
+    fig.text(0.015, 0.92, "Choose a car at the bottom, then pick a circuit or make your own track. "
+             "Every track is 10 points and 4 km.", fontsize=9, color=THEME["muted"], va="center")
+    sel = {"car": car or config.CAR}
+    hot = {"ax": None}
 
-    def open_saved(event):
+    # circuits ...... as many columns as keep the cards near square
+    fig.text(0.015, 0.875, "Start from a circuit", fontsize=10, fontweight="bold", va="center")
+    cols = 3 if len(names) <= 9 else 4 if len(names) <= 16 else 5 if len(names) <= 20 else 6
+    rows = int(np.ceil(len(names) / cols))
+    gap, x0, y0, w_all, h_all = 0.008, 0.015, 0.31, 0.56, 0.545
+    w, h = (w_all - gap * (cols - 1)) / cols, (h_all - gap * (rows - 1)) / rows
+    spot = {}
+    for k, name in enumerate(names):
+        r, c = divmod(k, cols)
+        a = fig.add_axes([x0 + c * (w + gap), y0 + h_all - (r + 1) * h - r * gap, w, h])
+        view.style_card(a)
+        view.draw_track(a, steer.start_genome(name), 0, 0.1, 0.95, THEME["ink"], lw=1.4)
+        a.set_ylim(-0.66, 0.64)
+        a.set_title(name, fontsize=8.5 if rows <= 3 else 7.5, y=0.0, pad=4, color=THEME["ink"])
+        spot[a] = name
+
+    # make your own ...... two big cards and open saved under them
+    fig.text(0.595, 0.875, "Or make your own", fontsize=10, fontweight="bold", va="center")
+    cards = {}
+    for key, rect, head, lines in [
+        ("custom", [0.595, 0.475, 0.19, 0.38], "Custom track",
+         "Click 10 points to make a\nclosed polygon. It becomes a\nsmooth track you can start from."),
+        ("random", [0.795, 0.475, 0.19, 0.38], "Random track generator",
+         "A random 10-sided polygon,\nsmoothed into a valid track.\nRoll again until you like one.")]:
+        a = fig.add_axes(rect)
+        view.style_card(a)
+        a.set_aspect("auto")
+        a.set_xlim(0, 100)
+        a.set_ylim(0, 100)
+        a.text(6, 22, head, fontsize=9.5, fontweight="bold", va="center")
+        a.text(6, 6, lines, fontsize=7.5, color=THEME["muted"], va="bottom", linespacing=1.4)
+        cards[key] = a
+    t = np.arange(draw_window.N) * 2 * np.pi / draw_window.N
+    hand = np.column_stack((50 + 30 * np.cos(t) * [1, 1.1, .8, 1, 1.2, 1, .9, .7, 1, 1.1],
+                            66 + 25 * np.sin(t) * [1, .9, 1.2, 1, .8, 1, 1.1, 1, .9, 1]))
+    sketch(cards["custom"], hand[:7], closed_line=False, numbers=True)  # half drawn ....... 7 of 10 placed
+    rnd = draw_window.random_shape(np.random.default_rng(7))
+    sketch(cards["random"], (rnd - 50) * [0.8, 0.52] + [50, 64])
+    a = fig.add_axes([0.595, 0.31, 0.39, 0.145])
+    view.style_card(a)
+    a.set_aspect("auto")
+    a.set_xlim(0, 1)
+    a.set_ylim(0, 1)
+    a.text(0.025, 0.66, "Open a saved track...", fontsize=10.5, fontweight="bold", va="center")
+    note = a.text(0.025, 0.3, "A saved trail (.json or .pkl), or an exported\n_points.csv or _centreline.csv.",
+                  fontsize=7.5, color=THEME["muted"], va="center")
+    cards["open"] = a
+
+    # cars ...... four cards ... the chosen one filled green
+    fig.text(0.015, 0.255, "Car", fontsize=10, fontweight="bold", va="center")
+    fig.text(0.06, 0.255, "drives every lap and sets what the numbers mean", fontsize=8, color=THEME["muted"],
+             va="center")
+    cars = {}
+    cw = (0.97 - 3 * 0.012) / 4
+    for k, key in enumerate(CARS):
+        a = fig.add_axes([0.015 + k * (cw + 0.012), 0.03, cw, 0.195])
+        a.set_xlim(0, 1)
+        a.set_ylim(0, 1)
+        cars[a] = key
+
+    def paint_cars():
+        for a, key in cars.items():
+            on = key == sel["car"]
+            a.clear()
+            a.set_xlim(0, 1)
+            a.set_ylim(0, 1)
+            view.style_card(a, face=THEME["green"] if on else (THEME["green2"] if a is hot["ax"] else None),
+                            edge=THEME["green"] if on or a is hot["ax"] else None)
+            a.set_aspect("auto")
+            ink, soft = (THEME["white"], THEME["white"]) if on else (THEME["ink"], THEME["muted"])
+            name, line1, line2 = CARS[key]
+            a.text(0.07, 0.72, name, fontsize=12, fontweight="bold", color=ink, va="center")
+            a.text(0.07, 0.42, line1, fontsize=8, color=soft, va="center")
+            a.text(0.07, 0.24, line2, fontsize=8, color=soft, va="center")
+            a.text(0.93, 0.72, "selected" if on else "select", fontsize=7.5, color=soft, va="center", ha="right",
+                   fontweight="bold" if on else "normal")
+            circle_x, circle_y = 0.93, 0.24
+            a.plot([circle_x], [circle_y], "o", ms=11, mfc=THEME["white"] if on else "none",
+                   mec=THEME["white"] if on else THEME["muted"], mew=1.3)
+            if on:
+                a.plot([circle_x], [circle_y], "o", ms=5, color=THEME["green"])
+
+    def open_saved():
         path = (ask or (lambda: track_io.ask_path(fig)))()
         if not path:
             return
         got, why = open_file(path)
         if got is None:
-            note.set_text(textwrap.fill(why, 60))
+            note.set_text(textwrap.fill(textwrap.shorten(why, 120, placeholder=" ..."), 60))
             note.set_color(THEME["ink"])
             return fig.canvas.draw_idle()
-        on_pick(got[0], chosen(), got[1])
+        on_pick(got[0], sel["car"], got[1])
 
-    open_b.on_clicked(open_saved)
-    fig._keep = [pick, open_b]  # matplotlib drops widgets nobody holds on to
-    spot = {}
-    for a, name in zip(axs.flat, names + [None] * (rows * cols - len(names))):
-        if name is None:
-            a.set_visible(False)
-            continue
-        view.style_card(a)
-        view.draw_track(a, steer.start_genome(name), 0, 0.1, 0.95, THEME["ink"], lw=1.6)
-        a.set_ylim(-0.66, 0.64)
-        a.set_title(name, fontsize=9, y=0.0, pad=5, color=THEME["ink"])
-        spot[a] = name
-    hot = {"ax": None}
+    def make_own(mode):
+        name = "Custom" if mode == "draw" else "Random"
+        fig._drawing = draw_window.open_draw(
+            lambda g: on_pick(name, sel["car"], [{"how": name, "genome": g}]), car=lambda: sel["car"], mode=mode)
+        maximise(fig._drawing)
+        try:
+            fig._drawing.show()
+        except Exception:
+            pass
 
     def click(event):
-        if event.inaxes in spot:
-            on_pick(spot[event.inaxes], chosen())
+        a = event.inaxes
+        if a in spot:
+            on_pick(spot[a], sel["car"])
+        elif a in cars:
+            sel["car"] = cars[a]
+            paint_cars()
+            fig.canvas.draw_idle()
+        elif a is cards["custom"]:
+            make_own("draw")
+        elif a is cards["random"]:
+            make_own("random")
+        elif a is cards["open"]:
+            open_saved()
+
+    clickable = set(spot) | set(cards.values())
 
     def hover(event):
-        a = event.inaxes if event.inaxes in spot else None
+        a = event.inaxes if (event.inaxes in clickable or event.inaxes in cars) else None
         if a is hot["ax"]:
             return
-        if hot["ax"] is not None:
-            view.style_card(hot["ax"])
-        if a is not None:
-            view.style_card(a, face=THEME["green2"], edge=THEME["green"])
-        hot["ax"] = a
+        was, hot["ax"] = hot["ax"], a
+        for b in (was, a):
+            if b in clickable:
+                view.style_card(b, face=THEME["green2"] if b is a else None, edge=THEME["green"] if b is a else None)
+                if b not in spot:
+                    b.set_aspect("auto")
+        if was in cars or a in cars:
+            paint_cars()
         cursor(fig, a is not None)
         fig.canvas.draw_idle()
 
+    paint_cars()
     fig.canvas.mpl_connect("button_press_event", click)
     fig.canvas.mpl_connect("motion_notify_event", hover)
+    fig._cars = {key: a for a, key in cars.items()}  # for tests
+    fig._cards = cards
+    fig._car = lambda: sel["car"]
     return fig
 
 

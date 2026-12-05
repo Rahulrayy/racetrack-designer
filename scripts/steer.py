@@ -7,6 +7,8 @@ python scripts/steer.py --start Monza   # straight in .... Circle or any circuit
 python scripts/steer.py --seconds 20    # shorter steps
 python scripts/steer.py --car F1        # preselect a car ...... FE F1 STOCK or SD360 ... needed with --start
 python scripts/steer.py --open data/steer/monza_20261203_164500.json   # carry on from a saved trail or track
+python scripts/steer.py --draw          # straight to drawing your own track from 10 points
+python scripts/steer.py --random        # straight to the random track generator
 """
 import argparse
 import os
@@ -21,11 +23,13 @@ from coconut import config, real_tracks, simulate, steer, steer_window, track_io
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--start", help=f"start track: {', '.join(steer.starts())}")
+    parser.add_argument("--start", help=f"start track: {', '.join(steer.starts())} (or Circle)")
     parser.add_argument("--car", choices=list(simulate.CARS), default=config.CAR,
                         help="FE = Formula E (default), F1 = Formula 1, STOCK = stock car, SD360 = Speed Dreams' car")
     parser.add_argument("--open",
                         help="a saved trail (.json/.pkl) or track (_points.csv/_centreline.csv) to start from")
+    parser.add_argument("--draw", action="store_true", help="start by drawing your own track from 10 points")
+    parser.add_argument("--random", action="store_true", help="start from the random track generator")
     parser.add_argument("--seconds", type=int, default=steer_window.BUDGET_S,
                         help="seconds of exploring per Explore click")
     args = parser.parse_args()
@@ -42,9 +46,14 @@ def main():
     if args.open:
         name, steps = track_io.load(args.open)
         begin(name, args.car, steps)
+    elif args.draw or args.random:
+        name = "Random" if args.random else "Custom"
+        drawing = steer_window.draw_window.open_draw(lambda g: begin(name, args.car, [{"how": name, "genome": g}]),
+                                                     car=lambda: args.car, mode="random" if args.random else "draw")
+        steer_window.maximise(drawing)
     elif args.start:
         name = args.start if args.start.lower() == "circle" else real_tracks.proper_name(args.start)
-        assert name in steer.starts(), f"no start called {args.start}: pick from {', '.join(steer.starts())}"
+        assert name in steer.starts() + [steer.CIRCLE], f"no start called {args.start}: pick from {', '.join(steer.starts())}"
         begin(name, args.car)
     else:
         def picked(name, car, steps=None):

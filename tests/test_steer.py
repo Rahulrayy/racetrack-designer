@@ -7,7 +7,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib.backend_bases import MouseEvent
-from coconut import steer, steer_window, track_io, validity, tracks
+from coconut import draw_window, steer, steer_window, track_io, validity, tracks
 
 
 def fake_feel(zones=2, g=1.8, near=0.03, straights=2, pins=1, q=30):
@@ -37,8 +37,8 @@ def explore(fig):
 
 def test_every_start_is_a_valid_track():
     names = steer.starts()
-    assert names[0] == "Circle" and "Monza" in names and len(names) >= 20
-    for name in names:
+    assert "Circle" not in names and "Monza" in names and len(names) >= 20
+    for name in names + ["Circle"]:  # the circle still starts from --start circle
         assert validity.check(tracks.centreline(steer.start_genome(name)))[0], name
 
 
@@ -148,9 +148,10 @@ def test_a_click_without_a_drag_is_not_an_edit():
 def test_chooser_hands_back_the_picked_car():
     picked = []
     fig = steer_window.choose_start(lambda name, car: picked.append((name, car)), car="FE")
-    fig._keep[0].set_active(1)  # Formula 1
-    monza = next(a for a in fig.axes if a.get_title() == "Monza")
     fig.canvas.draw()
+    click(fig, *fig._cars["F1"].transAxes.transform((0.5, 0.5)))  # the Formula 1 card
+    assert fig._car() == "F1"
+    monza = next(a for a in fig.axes if a.get_title() == "Monza")
     click(fig, *monza.transAxes.transform((0.5, 0.5)))
     assert picked == [("Monza", "F1")]
 
@@ -229,7 +230,72 @@ def test_chooser_opens_a_saved_track(tmp_path):
     path = track_io.save(two_steps(), tmp_path / "t")
     picked = []
     fig = steer_window.choose_start(lambda *a: picked.append(a), car="FE", ask=lambda: str(path))
-    fig._keep[1]._observers.process("clicked", None)
+    fig.canvas.draw()
+    click(fig, *fig._cards["open"].transAxes.transform((0.5, 0.5)))
     (name, car, steps), = picked
     assert name == "Monza" and car == "FE" and len(steps) == 2
+
+
+def oval(n=10):
+    # 10 canvas points round an oval in the middle of the drawing canvas
+    a = np.arange(n) * 2 * np.pi / n
+    return np.column_stack((50 + 35 * np.cos(a), 50 + 20 * np.sin(a)))
+
+
+def test_a_drawn_shape_is_checked_like_any_track():
+    genome, why = draw_window.check_shape(oval())
+    assert why == "" and abs(tracks.length(tracks.centreline(genome)) - 4000) < 2
+    bowtie = oval()[[0, 1, 2, 3, 4, 9, 8, 7, 6, 5]]  # the second half the wrong way round crosses the first
+    assert draw_window.check_shape(bowtie)[0] is None
+    assert "on top of each other" in draw_window.check_shape(np.vstack((oval()[:9], oval()[:1] + 0.5)))[1]
+    assert draw_window.check_shape(oval()[:7])[1] == "place 3 more points"
+
+
+def test_drawing_ten_points_hands_back_a_genome():
+    got = []
+    fig = draw_window.open_draw(got.append, log=lambda x: None)
+    s, ax = fig._draw, fig.axes[0]
+    fig.canvas.draw()
+    for x, y in oval():
+        click(fig, *ax.transData.transform((x, y)))
+    assert len(s["pts"]) == 10 and s["genome"] is not None
+    button(fig, "Undo point")
+    assert len(s["pts"]) == 9 and s["genome"] is None
+    button(fig, "Start designing")  # not ready .. nothing happens
+    assert not got
+    click(fig, *ax.transData.transform(oval()[9]))
+    button(fig, "Start designing")
+    assert len(got) == 1 and validity.check(tracks.centreline(got[0]))[0]
+
+
+def test_random_tracks_are_valid_and_differ():
+    rng = np.random.default_rng(1)
+    shapes = [draw_window.random_shape(rng) for _ in range(5)]
+    for p in shapes:
+        assert draw_window.check_shape(p)[0] is not None
+    assert not np.allclose(shapes[0], shapes[1])
+    fig = draw_window.open_draw(lambda g: None, mode="random", rng=rng, log=lambda x: None)
+    before = np.array(fig._draw["pts"])
+    assert fig._draw["genome"] is not None
+    button(fig, "Random")
+    assert fig._draw["genome"] is not None and not np.allclose(before, fig._draw["pts"])
+
+
+def test_chooser_opens_the_drawing_window_and_starts_from_it():
+    picked = []
+    fig = steer_window.choose_start(lambda *a: picked.append(a), car="STOCK")
+    fig.canvas.draw()
+    click(fig, *fig._cards["random"].transAxes.transform((0.5, 0.5)))
+    button(fig._drawing, "Start designing")
+    (name, car, steps), = picked
+    assert name == "Random" and car == "STOCK" and steps[0]["how"] == "Random"
+    click(fig, *fig._cards["custom"].transAxes.transform((0.5, 0.5)))
+    assert fig._drawing._draw["pts"] == []
+
+
+def test_steering_starts_from_a_drawn_track():
+    with Pool(2) as pool:
+        fig = steer_window.open_steering("Custom", pool, log=lambda x: None,
+                                         steps=[{"how": "Custom", "genome": draw_window.check_shape(oval())[0]}])
+    assert fig._steer["trail"][0]["how"] == "Custom" and fig._steer["trail"][0]["feel"] is not None
 

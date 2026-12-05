@@ -91,8 +91,9 @@ def export(genome, stem):
 # --- steering ---
 
 def starts():
-    # what you can start from .... the circle and every circuit that fits in 10 points ...... eg Circle Austin and on
-    return [CIRCLE] + real_tracks.saved_circuits()
+    # the circuits on the start screen .... every one that fits in 10 points ...... eg Austin BrandsHatch and on
+    # the circle is not listed but still starts from --start circle and in tests
+    return real_tracks.saved_circuits()
 
 
 def start_genome(name):
